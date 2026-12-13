@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../includes/shippo/autoload.php';
 
 use LiteCartShippo\Domain\LabelUrl;
+use LiteCartShippo\Domain\MockTracking;
 use LiteCartShippo\Domain\OrderShipmentMapper;
 use LiteCartShippo\Domain\RateFilter;
 use LiteCartShippo\Domain\TrackingStatusMapper;
@@ -235,6 +236,60 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 
                 header('Location: ' . document::link(WS_DIR_ADMIN, ['app' => 'shippo', 'doc' => 'order', 'order_id' => $orderId]));
                 exit;
+
+            case 'simulate_tracking':
+                // Test mode only (guarded again here, not just in the
+                // UI): point the newest purchased label at a Shippo
+                // mock tracking number and register it, so Shippo
+                // POSTs a real track_updated webhook to this store.
+                // Everything downstream of that POST — token check,
+                // parsing, label update, order-status advancement —
+                // is the production path. With a live token this must
+                // never run: rewriting a real label's tracking number
+                // would corrupt real tracking data.
+                if (!RateFilter::isTestToken((string) ($settings['api_token'] ?? ''))) {
+                    throw new RuntimeException(language::translate('error_shippo_simulate_test_only', 'Simulating tracking events is only available with a Shippo test token (shippo_test_...).'));
+                }
+
+                $mockTrackingNumber = MockTracking::trackingNumberFor((string) ($_POST['simulate_status'] ?? ''));
+                if ($mockTrackingNumber === null) {
+                    throw new RuntimeException(language::translate('error_shippo_simulate_status', 'Unknown simulated tracking status.'));
+                }
+
+                $simulationLabel = MockTracking::targetLabel($repository->findByOrder($orderId));
+                if ($simulationLabel === null) {
+                    throw new RuntimeException(language::translate('error_shippo_simulate_no_label', 'Buy a label for this order first, then simulate a tracking event.'));
+                }
+
+                $originalCarrier = (string) $simulationLabel['carrier'];
+                $originalTrackingNumber = (string) $simulationLabel['tracking_number'];
+
+                // Point the label at the mock number BEFORE registering
+                // it: Shippo fires the webhook immediately upon
+                // registration, and the handler looks the label up by
+                // tracking number. The webhook then updates the label
+                // status and advances the order as usual.
+                $repository->update((int) $simulationLabel['id'], [
+                    'carrier' => 'shippo',
+                    'tracking_number' => $mockTrackingNumber,
+                ]);
+
+                try {
+                    $client->registerTrack('shippo', $mockTrackingNumber, 'LiteCart order #' . $orderId . ' simulated tracking event');
+                } catch (Throwable $e) {
+                    // Registration failed, so no webhook is coming:
+                    // put the label's real tracking data back.
+                    $repository->update((int) $simulationLabel['id'], [
+                        'carrier' => $originalCarrier,
+                        'tracking_number' => $originalTrackingNumber,
+                    ]);
+                    throw $e;
+                }
+
+                notices::add('success', language::translate('success_shippo_simulate_tracking', 'Mock tracking event registered. Shippo should POST a track_updated webhook within seconds; refresh this page to see the label and order status update.'));
+
+                header('Location: ' . document::link(WS_DIR_ADMIN, ['app' => 'shippo', 'doc' => 'order', 'order_id' => $orderId]));
+                exit;
         }
     } catch (Throwable $e) {
         notices::add('errors', $e->getMessage());
@@ -261,6 +316,12 @@ if ($preparedRates === [] && !empty($_GET['quote']) && trim((string) ($settings[
 
 $labels = $repository->findByOrder($orderId);
 $pending = $repository->findPendingByOrder($orderId);
+
+// The tracking-event simulation is test-mode only and targets the
+// newest purchased label; both the panel below and its POST handler
+// enforce this.
+$isTestToken = RateFilter::isTestToken((string) ($settings['api_token'] ?? ''));
+$simulationLabel = MockTracking::targetLabel($labels);
 
 // Quoted rows recorded before the after_process() amount fix stored
 // $0.00 because LiteCart strips the shipping option cost before that
@@ -526,6 +587,31 @@ if (!is_array($shipping) || empty($shipping['address1'])) {
         <?php } ?>
       </tbody>
     </table>
+    <?php } ?>
+
+    <?php if ($isTestToken && $simulationLabel !== null) { ?>
+    <h3><?php echo language::translate('title_shippo_simulate_tracking', 'Simulate Tracking Event'); ?> <span class="badge bg-secondary">TEST MODE</span></h3>
+    <p>
+      <?php echo language::translate('text_shippo_simulate_tracking', 'Registers a Shippo mock tracking number, which makes Shippo POST a real track_updated webhook to this store — the same delivery a production carrier scan produces — so webhook handling and order-status updates can be verified before going live.'); ?><br>
+      <?php echo language::translate('text_shippo_simulate_label', 'Target label'); ?>:
+      #<?php echo (int) $simulationLabel['id']; ?>
+      (<?php echo functions::escape_html((string) $simulationLabel['tracking_number']); ?>)
+      <?php echo language::translate('text_shippo_simulate_label_action', 'will be pointed at the mock number.'); ?>
+    </p>
+    <?php echo functions::form_draw_form_begin('shippo_simulate_tracking', 'post'); ?>
+      <?php echo functions::form_draw_hidden_field('action', 'simulate_tracking'); ?>
+      <div class="form-group">
+        <label for="shippo_simulate_status"><?php echo language::translate('title_shippo_simulate_status', 'Mock tracking status'); ?></label>
+        <select class="form-control" id="shippo_simulate_status" name="simulate_status">
+          <?php foreach (MockTracking::scenarios() as $simulateStatus => $simulateLabel) { ?>
+          <option value="<?php echo functions::escape_attr($simulateStatus); ?>"><?php echo functions::escape_html($simulateLabel); ?></option>
+          <?php } ?>
+        </select>
+      </div>
+      <button class="btn btn-warning" type="submit" onclick="return confirm(<?php echo functions::escape_attr(json_encode(language::translate('text_shippo_confirm_simulate', 'Point this order\'s newest purchased label at a mock Shippo tracking number and register it? Shippo will send a real webhook to your store.'))); ?>);">
+        <?php echo functions::draw_fonticon('fa-bolt'); ?> <?php echo language::translate('title_shippo_simulate_tracking_button', 'Simulate Tracking Event'); ?>
+      </button>
+    <?php echo functions::form_draw_form_end(); ?>
     <?php } ?>
   </div>
 </div>

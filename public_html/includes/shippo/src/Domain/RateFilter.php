@@ -7,12 +7,14 @@ namespace LiteCartShippo\Domain;
 final class RateFilter
 {
     /**
-     * Shippo's own logo (from their docs site), shown for the synthetic
-     * test carrier below. Remote https icons are rendered as-is by the
-     * checkout vMod.
+     * Display names of the former synthetic checkout test carrier.
+     * The carrier itself is no longer offered at checkout (it could
+     * not produce tracking events in test mode, which the mock
+     * tracking simulation covers instead), but orders placed while it
+     * existed still carry shipping option id `sm_shippo:test` and
+     * must display what the customer selected. See
+     * labelDisplayNames().
      */
-    public const TEST_CARRIER_LOGO = 'https://docs.goshippo.com/logo/light.svg';
-
     public const TEST_CARRIER_NAME = 'Shippo test carrier';
 
     public const TEST_CARRIER_DESCRIPTION = 'for testing only';
@@ -23,38 +25,14 @@ final class RateFilter
     }
 
     /**
-     * The synthetic "Shippo test carrier" checkout option shown when a
-     * test token is configured: Shippo's test-mode rates are placeholder
-     * carrier rates, so checkout gets one clearly-labelled test option
-     * (backed by the cheapest real test rate for label purchasing).
-     *
-     * @param array<string, mixed> $settings
-     * @return array<string, mixed>
-     */
-    public static function testCarrierOption(float $cost, array $settings): array
-    {
-        return [
-            'id' => 'test',
-            'icon' => self::TEST_CARRIER_LOGO,
-            'title' => self::TEST_CARRIER_NAME,
-            'name' => self::TEST_CARRIER_NAME,
-            'description' => self::TEST_CARRIER_DESCRIPTION,
-            'fields' => '',
-            'cost' => round($cost, 2),
-            'tax_class_id' => (int) ($settings['tax_class_id'] ?? 0),
-            'exclude_cheapest' => false,
-        ];
-    }
-
-    /**
      * Carrier/service names to display for a label row.
      *
-     * The synthetic test carrier is only a checkout display: the label
-     * behind it is really bought on the cheapest test rate (e.g. USPS),
-     * and that actual carrier is what tracking calls need, so it stays
-     * in the database column. For orders where the customer selected
-     * the test carrier, admin lists therefore show the selected names
-     * and keep the actual backing rate available for display alongside.
+     * Legacy test-carrier orders: the synthetic test carrier was only
+     * a checkout display — the label behind it was really bought on
+     * the cheapest test rate (e.g. USPS), and that actual carrier is
+     * what tracking calls need, so it stays in the database column.
+     * For such orders, admin lists show the selected names and keep
+     * the actual backing rate available for display alongside.
      *
      * @return array{carrier: string, service: string, actual_carrier: string, actual_service: string}
      */

@@ -206,21 +206,6 @@ final class RateFilterTest extends TestCase
         self::assertSame(['rate_pm'], array_column($filtered, 'id'));
     }
 
-    public function testTestCarrierOptionIsBrandedForTesting(): void
-    {
-        $option = RateFilter::testCarrierOption(4.5, ['tax_class_id' => '3']);
-
-        self::assertSame('test', $option['id']);
-        self::assertSame('Shippo test carrier', $option['title']);
-        self::assertSame('Shippo test carrier', $option['name']);
-        self::assertSame('for testing only', $option['description']);
-        self::assertSame(RateFilter::TEST_CARRIER_LOGO, $option['icon']);
-        self::assertStringStartsWith('https://', RateFilter::TEST_CARRIER_LOGO);
-        self::assertSame(4.50, $option['cost']);
-        self::assertSame(3, $option['tax_class_id']);
-        self::assertFalse($option['exclude_cheapest']);
-    }
-
     public function testIsTestTokenDetectsShippoTestTokens(): void
     {
         self::assertTrue(RateFilter::isTestToken('shippo_test_abc123'));
@@ -230,8 +215,9 @@ final class RateFilterTest extends TestCase
 
     public function testLabelDisplayNamesShowSelectedTestCarrierWithActualBackingRate(): void
     {
-        // The test carrier is backed by the cheapest real test rate;
-        // the stored (actual) carrier stays USPS for tracking, while
+        // Legacy orders placed while the synthetic test carrier was
+        // offered: it was backed by the cheapest real test rate; the
+        // stored (actual) carrier stays USPS for tracking, while
         // admin lists display the carrier selected at checkout.
         self::assertSame([
             'carrier' => 'Shippo test carrier',

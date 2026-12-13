@@ -118,6 +118,27 @@ final class Client
     }
 
     /**
+     * Register a tracking number with Shippo so it watches it for
+     * status changes (and, in test mode, immediately fires a
+     * track_updated webhook for mock numbers).
+     *
+     * @return array<string, mixed>
+     */
+    public function registerTrack(string $carrier, string $trackingNumber, ?string $metadata = null): array
+    {
+        $payload = [
+            'carrier' => strtolower($carrier),
+            'tracking_number' => $trackingNumber,
+        ];
+
+        if ($metadata !== null && $metadata !== '') {
+            $payload['metadata'] = $metadata;
+        }
+
+        return $this->request('POST', '/tracks/', $payload);
+    }
+
+    /**
      * @param array<string, mixed> $address
      * @return array<string, mixed>
      */

@@ -8,11 +8,15 @@ purchasing in the admin, tracking updates, and Shippo webhooks.
 ## Features
 
 - Live carrier rates at checkout from the Shippo Shipments API.
-- With a `shippo_test_` token, checkout shows a "Shippo test carrier"
-  (Shippo logo, "for testing only") backed by the cheapest test rate, so
-  the checkout flow exercises the full label-purchase path. Admin label
-  lists display the selected test carrier (with the actual backing rate,
-  e.g. USPS, noted alongside).
+- With a `shippo_test_` token, the Shippo order screen gains a
+  **Simulate Tracking Event** panel: it points the order's newest
+  purchased label at a Shippo mock tracking number and registers it, so
+  Shippo POSTs a real `track_updated` webhook and webhook handling plus
+  order-status updates can be verified before going live (see
+  [below](#webhook-order-status-updates)). Test-mode checkout and label
+  purchase work through the regular test rates. (Orders placed while
+  checkout offered a synthetic test carrier still display it in admin
+  lists, with the actual backing rate noted alongside.)
 - Checkout cards show the carrier/service name, estimated transit time, and the
   carrier logo supplied by Shippo.
 - Optional carrier/service allowlists, price or speed sorting, markup, and
@@ -129,23 +133,27 @@ envelope); the endpoint accepts both shapes. With **Debug Logging** enabled
 in the module settings, every received webhook is summarised in
 `logs/errors.log` as `Shippo webhook: event=… result=… tracking_number=…`.
 
-**Verifying webhooks before production.** In test mode Shippo only offers
-mock tracking (`carrier=shippo`), and each mock number has one static
-status: `SHIPPO_PRE_TRANSIT`, `SHIPPO_TRANSIT`, `SHIPPO_DELIVERED`,
-`SHIPPO_RETURNED`, `SHIPPO_FAILURE`, `SHIPPO_UNKNOWN`. Registering one with
-`POST https://api.goshippo.com/tracks/` (test token) makes Shippo POST a
-`track_updated` event to your webhook immediately, so the delivery itself
-can be verified at any time — watch for `Shippo-Webhook/1.0 … 200` in the
-web-server log. (The portal's **Send sample** also proves delivery, but its
-sample tracking number belongs to no label, so nothing changes in the
-store.) Labels bought on real carriers in test mode get generated numbers
-that never move — the test token rejects non-`shippo` track carriers — so
-to exercise order-status advancement in a dev store, point a label at a
-mock number (`carrier='shippo'`, `tracking_number='SHIPPO_DELIVERED'` in
-the `<prefix>shippo_labels` table), register it as above, and the label
-and its linked order advance per the table. In production, purchased
-labels are tracked automatically and real carrier scans fire the same
-events.
+**Verifying webhooks before production.** With a `shippo_test_` token
+configured, open an order with a purchased label under **Admin > Shippo**
+and use **Simulate Tracking Event** at the bottom of the order screen:
+choose a mock status (In Transit, Delivered, Returned, …) and click the
+button. It points the order's newest purchased label at the matching
+Shippo mock number (`SHIPPO_TRANSIT`, `SHIPPO_DELIVERED`, … — in test
+mode Shippo only tracks the fake `shippo` carrier) and registers it with
+Shippo, which immediately POSTs a real `track_updated` webhook to your
+store; refresh the page to see the label and linked order advance per
+the table (the forward-only guard still applies). The panel is only
+shown with a test token, and the POST handler refuses to run with a live
+token. The underlying mechanism can also be done manually: register a
+mock number with `POST https://api.goshippo.com/tracks/`
+(`carrier=shippo`, test token) and Shippo fires the webhook at once —
+watch for `Shippo-Webhook/1.0 … 200` in the web-server log. (The portal's
+**Send sample** also proves delivery, but its sample tracking number
+belongs to no label, so nothing changes in the store.) Labels bought on
+real carriers in test mode get generated numbers that never move — the
+test token rejects non-`shippo` track carriers — which is why the mock
+numbers exist. In production, purchased labels are tracked automatically
+and real carrier scans fire the same events.
 
 ## Configuration notes
 

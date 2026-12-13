@@ -105,6 +105,25 @@ final class ClientTest extends TestCase
         self::assertSame('/tracks/usps/123%20456', parse_url((string) $this->http->requests[0]['url'], PHP_URL_PATH));
     }
 
+    public function testRegisterTrackPostsCarrierAndTrackingNumber(): void
+    {
+        $this->http->queueJson([
+            'tracking_number' => 'SHIPPO_TRANSIT',
+            'carrier' => 'shippo',
+            'tracking_status' => ['status' => 'TRANSIT'],
+        ]);
+
+        $result = $this->client->registerTrack('Shippo', 'SHIPPO_TRANSIT', 'LiteCart order #9 simulated tracking event');
+
+        self::assertSame('TRANSIT', $result['tracking_status']['status']);
+        $body = json_decode((string) $this->http->requests[0]['body'], true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame('POST', $this->http->requests[0]['method']);
+        self::assertStringEndsWith('/tracks/', (string) parse_url((string) $this->http->requests[0]['url'], PHP_URL_PATH));
+        self::assertSame('shippo', $body['carrier']);
+        self::assertSame('SHIPPO_TRANSIT', $body['tracking_number']);
+        self::assertSame('LiteCart order #9 simulated tracking event', $body['metadata']);
+    }
+
     public function testApiErrorsBecomeExceptions(): void
     {
         $this->http->queue(new Response(422, [], '{"detail":"The rate has expired."}'));

@@ -144,18 +144,6 @@ class sm_shippo
                 }
             );
 
-            // Identify the cheapest built option (by its real rate id,
-            // before remapping) for the test-carrier mapping below.
-            $cheapestRateId = '';
-            $cheapestCost = null;
-            foreach ($options as $builtOption) {
-                $builtCost = (float) ($builtOption['cost'] ?? 0);
-                if ($cheapestCost === null || $builtCost < $cheapestCost) {
-                    $cheapestCost = $builtCost;
-                    $cheapestRateId = (string) ($builtOption['id'] ?? '');
-                }
-            }
-
             foreach ($options as &$option) {
                 $realId = (string) ($option['id'] ?? '');
                 if (isset($shortByRealId[$realId])) {
@@ -175,24 +163,6 @@ class sm_shippo
             }
             unset($option);
 
-            // Test tokens: show a clearly-labelled Shippo test carrier
-            // first, backed by the cheapest real test rate so that label
-            // purchasing from the admin screen still works.
-            if (RateFilter::isTestToken((string) ($this->settings['api_token'] ?? ''))) {
-                $testCost = $cheapestCost ?? (float) ($this->settings['fallback_cost'] ?? 0);
-
-                if ($cheapestRateId !== '') {
-                    session::$data['shippo']['rates']['test'] = [
-                        'rate_id' => $cheapestRateId,
-                        'shipment_id' => (string) ($shipment['object_id'] ?? ''),
-                        'cost' => $testCost,
-                        'currency' => $currency_code,
-                    ];
-                }
-
-                array_unshift($options, RateFilter::testCarrierOption($testCost, $this->settings));
-            }
-
             if ($options === []) {
                 return $this->fallbackOption($currency_code);
             }
@@ -204,17 +174,6 @@ class sm_shippo
         } catch (Throwable $e) {
             if (!empty($this->settings['debug'])) {
                 error_log('Shippo checkout rates: ' . $e->getMessage());
-            }
-
-            // In test mode the synthetic test carrier needs no API
-            // response, so it can still be shown when the API fails.
-            if (RateFilter::isTestToken((string) ($this->settings['api_token'] ?? ''))) {
-                return [
-                    'title' => $this->name,
-                    'options' => [
-                        RateFilter::testCarrierOption((float) ($this->settings['fallback_cost'] ?? 0), $this->settings),
-                    ],
-                ];
             }
 
             return $this->fallbackOption($currency_code);
@@ -274,9 +233,11 @@ class sm_shippo
                 $shipmentId = $recorded;
             }
 
-            // The synthetic test carrier is only backed by a real test
-            // rate when options() registered one this session; without
-            // it there is nothing purchasable to hand off.
+            // Legacy test-carrier orders (placed while the synthetic
+            // test carrier was offered at checkout): only backed by a
+            // real test rate when options() registered one in that
+            // session; without it there is nothing purchasable to
+            // hand off.
             if ($rateId === 'test' && $recorded === null) {
                 return;
             }

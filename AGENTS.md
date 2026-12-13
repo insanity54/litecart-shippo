@@ -45,7 +45,14 @@ contact Shippo.
   do not test with crafted envelope payloads only. In test mode only
   `carrier=shippo` mock tracks (`SHIPPO_TRANSIT`, `SHIPPO_DELIVERED`, …)
   exist, and registering one via `POST /tracks/` fires a real
-  `track_updated`.
+  `track_updated`. The admin order screen's **Simulate Tracking Event**
+  panel automates this (shown only with a `shippo_test_` token; the POST
+  handler re-checks): it rewrites the newest purchased label to the mock
+  number (`Domain/MockTracking::targetLabel()`) and registers it via
+  `Client::registerTrack()`, restoring the label if registration fails.
+  There is no synthetic test carrier at checkout anymore;
+  `RateFilter::labelDisplayNames()` only retains the display for legacy
+  `sm_shippo:test` orders.
 - `vmods/shippo_order_link.xml` adds a Shippo button to the order editor.
 - `vmods/shippo_checkout_rates.xml` changes the default checkout shipping view
   to render Shippo's per-rate `title` (carrier + service), `description`
