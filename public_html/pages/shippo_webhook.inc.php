@@ -6,6 +6,7 @@ require_once __DIR__ . '/../includes/shippo/autoload.php';
 
 use LiteCartShippo\LiteCart\LabelRepository;
 use LiteCartShippo\LiteCart\ModuleSettings;
+use LiteCartShippo\LiteCart\OrderStatusUpdater;
 use LiteCartShippo\Webhook\WebhookHandler;
 use LiteCartShippo\Webhook\WebhookVerifier;
 
@@ -36,8 +37,31 @@ if (!is_array($payload)) {
 }
 
 try {
-    $handler = new WebhookHandler(new LabelRepository());
+    // Enabled unless explicitly switched off: stores upgraded from a
+    // version without the setting have no stored value yet.
+    $updateOrderStatus = $settings['webhook_update_order_status'] ?? '1';
+    $updateOrderStatus = !($updateOrderStatus === '0' || $updateOrderStatus === 0 || $updateOrderStatus === false);
+
+    $handler = new WebhookHandler(
+        new LabelRepository(),
+        $updateOrderStatus ? new OrderStatusUpdater() : null
+    );
     $event = $handler->handle($payload);
+
+    if (!empty($settings['debug'])) {
+        // Raw (envelope-less) deliveries carry the object at top level.
+        $data = is_array($payload['data'] ?? null) ? $payload['data'] : $payload;
+        $trackingStatus = is_array($data['tracking_status'] ?? null) ? $data['tracking_status'] : [];
+        error_log(sprintf(
+            'Shippo webhook: event=%s result=%s carrier=%s tracking_number=%s status=%s transaction=%s',
+            (string) ($payload['event'] ?? $event),
+            $event,
+            (string) ($data['carrier'] ?? ''),
+            (string) ($data['tracking_number'] ?? ''),
+            (string) ($trackingStatus['status'] ?? (is_string($data['tracking_status'] ?? null) ? $data['tracking_status'] : '')),
+            (string) ($data['object_id'] ?? $data['transaction'] ?? '')
+        ));
+    }
 
     echo json_encode(['ok' => true, 'event' => $event]);
 } catch (Throwable $e) {

@@ -206,6 +206,96 @@ final class RateFilterTest extends TestCase
         self::assertSame(['rate_pm'], array_column($filtered, 'id'));
     }
 
+    public function testTestCarrierOptionIsBrandedForTesting(): void
+    {
+        $option = RateFilter::testCarrierOption(4.5, ['tax_class_id' => '3']);
+
+        self::assertSame('test', $option['id']);
+        self::assertSame('Shippo test carrier', $option['title']);
+        self::assertSame('Shippo test carrier', $option['name']);
+        self::assertSame('for testing only', $option['description']);
+        self::assertSame(RateFilter::TEST_CARRIER_LOGO, $option['icon']);
+        self::assertStringStartsWith('https://', RateFilter::TEST_CARRIER_LOGO);
+        self::assertSame(4.50, $option['cost']);
+        self::assertSame(3, $option['tax_class_id']);
+        self::assertFalse($option['exclude_cheapest']);
+    }
+
+    public function testIsTestTokenDetectsShippoTestTokens(): void
+    {
+        self::assertTrue(RateFilter::isTestToken('shippo_test_abc123'));
+        self::assertFalse(RateFilter::isTestToken('shippo_live_abc123'));
+        self::assertFalse(RateFilter::isTestToken(''));
+    }
+
+    public function testLabelDisplayNamesShowSelectedTestCarrierWithActualBackingRate(): void
+    {
+        // The test carrier is backed by the cheapest real test rate;
+        // the stored (actual) carrier stays USPS for tracking, while
+        // admin lists display the carrier selected at checkout.
+        self::assertSame([
+            'carrier' => 'Shippo test carrier',
+            'service' => 'for testing only',
+            'actual_carrier' => 'USPS',
+            'actual_service' => 'Ground Advantage',
+        ], RateFilter::labelDisplayNames('sm_shippo:test', 'USPS', 'Ground Advantage'));
+    }
+
+    public function testLabelDisplayNamesPassThroughRealSelections(): void
+    {
+        self::assertSame([
+            'carrier' => 'USPS',
+            'service' => 'Ground Advantage',
+            'actual_carrier' => 'USPS',
+            'actual_service' => 'Ground Advantage',
+        ], RateFilter::labelDisplayNames('sm_shippo:abc123', 'USPS', 'Ground Advantage'));
+    }
+
+    public function testLabelDisplayNamesShowTestCarrierForQuotedRowsWithoutActualRate(): void
+    {
+        $display = RateFilter::labelDisplayNames('sm_shippo:test', '', '');
+
+        self::assertSame('Shippo test carrier', $display['carrier']);
+        self::assertSame('for testing only', $display['service']);
+        self::assertSame('', $display['actual_carrier']);
+    }
+
+    public function testCheckoutShippingCostPrefersSessionRecordedCost(): void
+    {
+        self::assertSame(6.02, RateFilter::checkoutShippingCost(
+            ['cost' => 6.02],
+            9.99,
+            [['module_id' => 'ot_shipping_fee', 'value' => 5.00]]
+        ));
+    }
+
+    public function testCheckoutShippingCostFallsBackToShippingOptionCost(): void
+    {
+        // Legacy session mappings have no cost key.
+        self::assertSame(6.02, RateFilter::checkoutShippingCost([], '6.02', []));
+    }
+
+    public function testCheckoutShippingCostFallsBackToShippingFeeOrderTotal(): void
+    {
+        // LiteCart reloads the saved order before after_process(), and
+        // the database only persists the shipping option id/name -- the
+        // cost the customer paid survives only as the ot_shipping_fee
+        // order-total row.
+        self::assertSame(6.02, RateFilter::checkoutShippingCost([], null, [
+            ['module_id' => 'ot_subtotal', 'value' => 0],
+            ['module_id' => 'ot_shipping_fee', 'value' => 6.02],
+            ['module_id' => 'ot_shipping_fee', 'value' => -6.02], // free-shipping row
+        ]));
+    }
+
+    public function testCheckoutShippingCostIsZeroWithoutAnySource(): void
+    {
+        self::assertSame(0.0, RateFilter::checkoutShippingCost([], null, []));
+        self::assertSame(0.0, RateFilter::checkoutShippingCost([], null, [
+            ['module_id' => 'ot_shipping_fee', 'value' => -6.02],
+        ]));
+    }
+
     public function testOptionIdIsStableAcrossShipmentsAndFitsLiteCartColumn(): void
     {
         // Regenerated Shippo shipments mint new rate object ids. The

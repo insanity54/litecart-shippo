@@ -64,7 +64,7 @@ $moduleSettingsUrl = document::link(WS_DIR_ADMIN, [
 
       <div class="col-md-6">
         <h3><?php echo language::translate('title_shippo_webhook', 'Webhook'); ?></h3>
-        <p><?php echo language::translate('text_shippo_webhook_intro', 'Create a Shippo webhook for track_updated and transaction_updated events. Append the token below to the URL.'); ?></p>
+        <p><?php echo language::translate('text_shippo_webhook_intro', 'Create a Shippo webhook for track_updated and transaction_updated events using the URL below (token included). track_updated also advances the linked order status (Dispatched, In Transit, Delayed, Delivered, Returned) unless that is switched off in the shipping module settings.'); ?></p>
 
         <?php if ($webhookUrl === '') { ?>
         <p class="text-danger"><?php echo language::translate('text_shippo_webhook_token_missing', 'Set a webhook token in the shipping module settings first.'); ?></p>

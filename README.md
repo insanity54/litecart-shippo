@@ -8,14 +8,20 @@ purchasing in the admin, tracking updates, and Shippo webhooks.
 ## Features
 
 - Live carrier rates at checkout from the Shippo Shipments API.
+- With a `shippo_test_` token, checkout shows a "Shippo test carrier"
+  (Shippo logo, "for testing only") backed by the cheapest test rate, so
+  the checkout flow exercises the full label-purchase path. Admin label
+  lists display the selected test carrier (with the actual backing rate,
+  e.g. USPS, noted alongside).
 - Checkout cards show the carrier/service name, estimated transit time, and the
   carrier logo supplied by Shippo.
 - Optional carrier/service allowlists, price or speed sorting, markup, and
   handling fees.
 - Rate and label history in **Admin > Shippo**.
 - Buy, print, refund, and refresh tracking for a label from the order screen.
-- Shippo `track_updated` and `transaction_updated` webhooks keep tracking
-  numbers and statuses in sync.
+- Shippo webhooks keep tracking numbers and statuses in sync, and
+  `track_updated` advances the linked order status to match (Dispatched,
+  In Transit, Delayed, Delivered, Returned) — no cron polling needed.
 - Basic customs declarations for cross-border orders.
 - A fallback flat rate keeps checkout usable when Shippo is unavailable.
 
@@ -32,12 +38,15 @@ purchasing in the admin, tracking updates, and Shippo webhooks.
 2. Copy the **contents** of `public_html/` into the LiteCart web root (the
    directory containing `index.php` and `admin/`). Do not copy the
    `public_html/` directory itself.
-3. In the LiteCart admin, open **Modules > Shipping > Shippo Live Rates** and
+3. In the LiteCart admin, open **Modules > Shipping > Shippo Integration** and
    install/enable it.
 4. Fill in the API token and origin address, then save.
-5. Open **Shippo > Settings** and copy the webhook URL into the Shippo API
-   portal. Subscribe it to `track_updated`, `transaction_created`, and
-   `transaction_updated`.
+5. Set a **Webhook Token** in the shipping module settings, then open
+   **Shippo > Settings** and copy the webhook URL (it includes the token)
+   into the Shippo API portal. Subscribe it to `track_updated`,
+   `transaction_created`, and `transaction_updated`. The store must be
+   reachable from the internet (HTTPS recommended) for Shippo to deliver
+   events — see [Webhook order-status updates](#webhook-order-status-updates).
 
 Two optional vMods are included and are picked up automatically from the
 store's `vmods/` directory:
@@ -71,10 +80,72 @@ created.
 
 Open an order and click **Shippo**, or go to **Shippo > Labels**. The order
 screen can request fresh rates, buy a quoted rate, print the label, request a
-refund, and refresh tracking.
+refund, and refresh tracking. A refunded label offers a **Buy new label**
+action that quotes a fresh shipment for the order; buying from those rates
+adds a new row to the label history (the refunded row stays as history).
+
+The quote form's parcel fields are prefilled with the parcel built from the
+order items (summed weight, largest item dimensions); adjust them to the box
+you will actually pack before quoting. Shippo label URLs are signed and
+expire, so **Print** re-fetches a fresh URL from Shippo when the stored one
+has expired (available for transactions less than a year old).
 
 A live token purchases real labels and charges the connected carrier account.
 The admin confirmation dialog is the last guard before a purchase.
+
+### Webhook order-status updates
+
+Shippo sends a `track_updated` webhook whenever a tracked shipment's status
+changes (usually within a couple of hours of the carrier event). The store's
+webhook endpoint — `shippo/webhook?token=...`, shown under
+**Shippo > Settings** — refreshes the label row and, unless
+**Update Order Statuses from Webhooks** is switched off in the shipping
+module settings, advances the linked order using LiteCart's own order save
+(so status comments, customer notifications, and stock actions behave as
+they do for manual changes):
+
+| Shippo tracking | Order status state |
+| --- | --- |
+| `TRANSIT` + `package_accepted` | `dispatched` |
+| `TRANSIT` (moved on) | `in_transit` |
+| `TRANSIT` + `delayed` | `delayed` |
+| `DELIVERED` | `delivered` |
+| `RETURNED` | `returned` |
+
+`PRE_TRANSIT`/`UNKNOWN`/`FAILURE` never change the order. Orders that staff
+have taken out of the shipping flow (cancelled, completed) are never
+overridden, and statuses never move backwards, so duplicate or out-of-order
+deliveries are harmless. The manual **Track** button on the order screen
+applies the same mapping when an order's status needs a nudge.
+
+To set it up: create the webhook in Shippo's API portal (or via Shippo's
+Webhooks API) pointing at the URL from **Shippo > Settings**, subscribed to
+`track_updated` at minimum. Shippo expects a 2XX reply within a few seconds
+and retries twice on failure, so keep the endpoint reachable; a local-only
+store (e.g. `localhost`) won't receive events until it's on a public host.
+Shippo's actual deliveries for tracked shipments arrive as bare Tracking
+objects (no `{event, data}` envelope — the portal's sample sender uses the
+envelope); the endpoint accepts both shapes. With **Debug Logging** enabled
+in the module settings, every received webhook is summarised in
+`logs/errors.log` as `Shippo webhook: event=… result=… tracking_number=…`.
+
+**Verifying webhooks before production.** In test mode Shippo only offers
+mock tracking (`carrier=shippo`), and each mock number has one static
+status: `SHIPPO_PRE_TRANSIT`, `SHIPPO_TRANSIT`, `SHIPPO_DELIVERED`,
+`SHIPPO_RETURNED`, `SHIPPO_FAILURE`, `SHIPPO_UNKNOWN`. Registering one with
+`POST https://api.goshippo.com/tracks/` (test token) makes Shippo POST a
+`track_updated` event to your webhook immediately, so the delivery itself
+can be verified at any time — watch for `Shippo-Webhook/1.0 … 200` in the
+web-server log. (The portal's **Send sample** also proves delivery, but its
+sample tracking number belongs to no label, so nothing changes in the
+store.) Labels bought on real carriers in test mode get generated numbers
+that never move — the test token rejects non-`shippo` track carriers — so
+to exercise order-status advancement in a dev store, point a label at a
+mock number (`carrier='shippo'`, `tracking_number='SHIPPO_DELIVERED'` in
+the `<prefix>shippo_labels` table), register it as above, and the label
+and its linked order advance per the table. In production, purchased
+labels are tracked automatically and real carrier scans fire the same
+events.
 
 ## Configuration notes
 

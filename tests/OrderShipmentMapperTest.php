@@ -137,6 +137,37 @@ final class OrderShipmentMapperTest extends TestCase
         self::assertSame('4.00', $parcel['height']);
     }
 
+    public function testItUsesACallerSuppliedParcelOverride(): void
+    {
+        $payload = OrderShipmentMapper::build($this->order(), $this->settings(), [
+            'length' => '12',
+            'width' => '9',
+            'height' => '6',
+            'weight' => '3.25',
+        ]);
+
+        $parcel = $payload['parcels'][0];
+        self::assertSame('12.00', $parcel['length']);
+        self::assertSame('9.00', $parcel['width']);
+        self::assertSame('6.00', $parcel['height']);
+        self::assertSame('3.25', $parcel['weight']);
+        self::assertSame('in', $parcel['distance_unit']);
+        self::assertSame('lb', $parcel['mass_unit']);
+    }
+
+    public function testItRejectsANonPositiveParcelOverride(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Parcel length must be a positive number.');
+
+        OrderShipmentMapper::build($this->order(), $this->settings(), [
+            'length' => '0',
+            'width' => '9',
+            'height' => '6',
+            'weight' => '3',
+        ]);
+    }
+
     public function testItRejectsAnIncompleteOriginAddress(): void
     {
         $settings = $this->settings();

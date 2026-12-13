@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../../includes/shippo/autoload.php';
 
+use LiteCartShippo\Domain\LabelUrl;
 use LiteCartShippo\Domain\OrderShipmentMapper;
+use LiteCartShippo\Domain\RateFilter;
+use LiteCartShippo\Domain\TrackingStatusMapper;
 use LiteCartShippo\LiteCart\LabelRepository;
 use LiteCartShippo\LiteCart\ModuleSettings;
+use LiteCartShippo\LiteCart\OrderStatusUpdater;
 use LiteCartShippo\LiteCart\ServiceFactory;
 
 user::require_login();
@@ -33,6 +37,7 @@ if ($order === null || empty($order->data['id'])) {
 
 $preparedShipment = null;
 $preparedRates = [];
+$postedParcel = ['length' => '', 'width' => '', 'height' => '', 'weight' => ''];
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     $action = (string) ($_POST['action'] ?? '');
@@ -46,7 +51,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 
         switch ($action) {
             case 'quote':
-                $payload = OrderShipmentMapper::build($order->data, $settings);
+                foreach (array_keys($postedParcel) as $field) {
+                    $postedParcel[$field] = trim((string) ($_POST['parcel_' . $field] ?? ''));
+                }
+
+                $parcelOverride = in_array('', $postedParcel, true) ? null : $postedParcel;
+                $payload = OrderShipmentMapper::build($order->data, $settings, $parcelOverride);
                 $preparedShipment = $client->createShipment($payload);
                 $preparedRates = isset($preparedShipment['rates']) && is_array($preparedShipment['rates']) ? $preparedShipment['rates'] : [];
 
@@ -66,7 +76,31 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 }
 
                 $transaction = $client->buyLabel($rateId, $fileType, 'LiteCart order #' . $orderId);
+
+                // The two-call transaction response carries `rate` as an
+                // object_id string, not the rate object. Fetch the rate so
+                // the label history shows the carrier, service and amount
+                // actually purchased. Best effort: the label is already
+                // bought, so a failed lookup must not fail the purchase.
                 $rate = isset($transaction['rate']) && is_array($transaction['rate']) ? $transaction['rate'] : [];
+                if ($rate === []) {
+                    $lookupId = isset($transaction['rate']) && is_string($transaction['rate']) && trim($transaction['rate']) !== ''
+                        ? trim($transaction['rate'])
+                        : $rateId;
+
+                    try {
+                        $fetchedRate = $client->getRate($lookupId);
+                        if ($fetchedRate !== []) {
+                            $rate = $fetchedRate;
+                        }
+                    } catch (Throwable $e) {
+                        if (!empty($settings['debug'])) {
+                            error_log('Shippo rate lookup after label purchase: ' . $e->getMessage());
+                        }
+                    }
+                }
+
+                $existing = $labelId > 0 ? $repository->findById($labelId) : null;
                 $status = (string) ($transaction['status'] ?? 'UNKNOWN');
                 $trackingNumber = (string) ($transaction['tracking_number'] ?? '');
                 $trackingUrl = (string) ($transaction['tracking_url_provider'] ?? '');
@@ -76,11 +110,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                     'rate_id' => $rateId,
                     'transaction_id' => (string) ($transaction['object_id'] ?? ''),
                     'status' => $status,
-                    'test' => !empty($transaction['test']),
-                    'carrier' => (string) ($rate['provider'] ?? ''),
-                    'service_level' => substr((string) ($rate['servicelevel_name'] ?? $rate['servicelevel']['name'] ?? $rate['servicelevel_token'] ?? $rate['servicelevel']['token'] ?? ''), 0, 64),
-                    'amount' => (float) ($rate['amount'] ?? 0),
-                    'currency' => (string) ($rate['currency'] ?? $order->data['currency_code']),
+                    'test' => !empty($transaction['test']) || !empty($transaction['was_test']) || !empty($rate['test']),
+                    'carrier' => (string) ($rate['provider'] ?? $existing['carrier'] ?? ''),
+                    'service_level' => substr((string) ($rate['servicelevel_name'] ?? $rate['servicelevel']['name'] ?? $rate['servicelevel_token'] ?? $rate['servicelevel']['token'] ?? $existing['service_level'] ?? ''), 0, 64),
+                    'amount' => (float) ($rate['amount'] ?? $existing['amount'] ?? 0),
+                    'currency' => (string) ($rate['currency'] ?? $existing['currency'] ?? $order->data['currency_code']),
                     'tracking_number' => $trackingNumber,
                     'tracking_url' => $trackingUrl,
                     'label_url' => (string) ($transaction['label_url'] ?? ''),
@@ -115,6 +149,38 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 header('Location: ' . document::link(WS_DIR_ADMIN, ['app' => 'shippo', 'doc' => 'order', 'order_id' => $orderId]));
                 exit;
 
+            case 'print':
+                $label = $repository->findById((int) ($_POST['label_id'] ?? 0));
+                if ($label === null) {
+                    throw new RuntimeException(language::translate('error_shippo_label_not_found', 'Label not found.'));
+                }
+
+                $url = (string) $label['label_url'];
+                if ($url === '' || LabelUrl::isExpired($url)) {
+                    // Stored label URLs are signed and expire. Shippo issues
+                    // a fresh one from GET /transactions/{id}, but only for
+                    // transactions less than a year old (the local
+                    // date_created stands in for the transaction's age).
+                    if ((string) $label['transaction_id'] === '') {
+                        throw new RuntimeException(language::translate('error_shippo_label_unavailable', 'This label has no printable file.'));
+                    }
+
+                    if (!LabelUrl::canRefresh((string) $label['date_created'])) {
+                        throw new RuntimeException(language::translate('error_shippo_label_expired', 'This label is more than a year old, so Shippo no longer serves its file.'));
+                    }
+
+                    $fresh = $client->getTransaction((string) $label['transaction_id']);
+                    $url = (string) ($fresh['label_url'] ?? '');
+                    if ($url === '') {
+                        throw new RuntimeException(language::translate('error_shippo_label_unavailable', 'Shippo returned no label file for this transaction.'));
+                    }
+
+                    $repository->update((int) $label['id'], ['label_url' => $url]);
+                }
+
+                header('Location: ' . $url);
+                exit;
+
             case 'refund':
                 $label = $repository->findById((int) ($_POST['label_id'] ?? 0));
                 if ($label === null) {
@@ -139,13 +205,33 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 }
 
                 $tracking = $client->track((string) $label['carrier'], (string) $label['tracking_number']);
-                $status = $tracking['tracking_status']['status'] ?? 'UNKNOWN';
+                $trackingStatus = isset($tracking['tracking_status']) && is_array($tracking['tracking_status'])
+                    ? $tracking['tracking_status']
+                    : [];
+                $status = $trackingStatus['status'] ?? 'UNKNOWN';
                 $repository->update((int) $label['id'], [
                     'status' => (string) $status,
                     'tracking_url' => (string) ($tracking['tracking_url_provider'] ?? $label['tracking_url']),
-                    'last_event' => json_encode($tracking['tracking_status'] ?? [], JSON_UNESCAPED_SLASHES),
+                    'last_event' => json_encode($trackingStatus, JSON_UNESCAPED_SLASHES),
                 ]);
-                notices::add('success', language::translate('success_shippo_tracking_updated', 'Tracking status updated.'));
+
+                // A manual refresh applies the same order-status mapping
+                // as the track_updated webhook, unless switched off.
+                $updateOrderStatus = $settings['webhook_update_order_status'] ?? '1';
+                $updateOrderStatus = !($updateOrderStatus === '0' || $updateOrderStatus === 0 || $updateOrderStatus === false);
+                $orderStatusChanged = false;
+
+                if ($updateOrderStatus) {
+                    $targetState = TrackingStatusMapper::targetStateFor($trackingStatus);
+                    if ($targetState !== null) {
+                        $orderStatusChanged = (new OrderStatusUpdater())->applyToState($orderId, $targetState);
+                    }
+                }
+
+                notices::add('success', language::translate(
+                    $orderStatusChanged ? 'success_shippo_tracking_and_order_updated' : 'success_shippo_tracking_updated',
+                    $orderStatusChanged ? 'Tracking status updated. Order status updated.' : 'Tracking status updated.'
+                ));
 
                 header('Location: ' . document::link(WS_DIR_ADMIN, ['app' => 'shippo', 'doc' => 'order', 'order_id' => $orderId]));
                 exit;
@@ -155,8 +241,72 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     }
 }
 
+// Arriving via a refunded label's "Buy replacement" action: quote a
+// fresh shipment right away (the refunded rate is consumed and cannot
+// be bought again). Buying from these rates appends a new label row.
+if ($preparedRates === [] && !empty($_GET['quote']) && trim((string) ($settings['api_token'] ?? '')) !== '') {
+    try {
+        $client = ServiceFactory::client($settings);
+        $payload = OrderShipmentMapper::build($order->data, $settings);
+        $preparedShipment = $client->createShipment($payload);
+        $preparedRates = isset($preparedShipment['rates']) && is_array($preparedShipment['rates']) ? $preparedShipment['rates'] : [];
+
+        if ($preparedRates === []) {
+            notices::add('warnings', language::translate('warning_shippo_no_rates', 'Shippo returned no rates for this order.'));
+        }
+    } catch (Throwable $e) {
+        notices::add('errors', $e->getMessage());
+    }
+}
+
 $labels = $repository->findByOrder($orderId);
 $pending = $repository->findPendingByOrder($orderId);
+
+// Quoted rows recorded before the after_process() amount fix stored
+// $0.00 because LiteCart strips the shipping option cost before that
+// hook runs. Fall back to the shipping fee on the order itself (the
+// ot_shipping_fee total the customer actually paid).
+$orderShippingFee = RateFilter::checkoutShippingCost(
+    [],
+    null,
+    is_array($order->data['order_total'] ?? null) ? $order->data['order_total'] : []
+);
+$quotedAmount = $pending !== null && (float) $pending['amount'] > 0
+    ? (float) $pending['amount']
+    : $orderShippingFee;
+
+// Display names follow the shipping option selected at checkout: for
+// the synthetic Shippo test carrier the stored carrier is the actual
+// backing rate (e.g. USPS), which tracking needs, so only the display
+// switches to the selected carrier.
+$orderShippingOptionId = (string) ($order->data['shipping_option']['id'] ?? '');
+$pendingDisplay = $pending !== null
+    ? RateFilter::labelDisplayNames($orderShippingOptionId, (string) $pending['carrier'], (string) $pending['service_level'])
+    : null;
+
+// Prefill the parcel fields with the parcel the mapper would build
+// from the order items; staff can adjust to the box actually used.
+// After a quote POST, redisplay what was submitted instead.
+$parcelDefaults = ['length' => '', 'width' => '', 'height' => '', 'weight' => ''];
+$parcelDimUnit = '';
+$parcelWeightUnit = '';
+try {
+    $defaultParcel = OrderShipmentMapper::defaultParcel($order->data, $settings);
+    $parcelDefaults = [
+        'length' => $defaultParcel['length'],
+        'width' => $defaultParcel['width'],
+        'height' => $defaultParcel['height'],
+        'weight' => $defaultParcel['weight'],
+    ];
+    $parcelDimUnit = $defaultParcel['distance_unit'];
+    $parcelWeightUnit = $defaultParcel['mass_unit'];
+} catch (Throwable $e) {
+    // Leave the fields blank; quoting will surface the mapper error.
+}
+
+if (in_array('', $postedParcel, true) === false) {
+    $parcelDefaults = $postedParcel;
+}
 
 $shipping = $order->data['customer']['shipping_address'] ?? [];
 if (!is_array($shipping) || empty($shipping['address1'])) {
@@ -206,13 +356,40 @@ if (!is_array($shipping) || empty($shipping['address1'])) {
 
         <?php echo functions::form_draw_form_begin('shippo_quote', 'post'); ?>
           <?php echo functions::form_draw_hidden_field('action', 'quote'); ?>
+          <p><?php echo language::translate('text_shippo_parcel_hint', 'Adjust the parcel to the box you will actually pack, then quote. Dimensions are prefilled from the order items.'); ?></p>
+          <div class="row">
+            <div class="col-sm-3">
+              <div class="form-group">
+                <label for="parcel_length"><?php echo language::translate('title_length', 'Length'); ?><?php echo $parcelDimUnit !== '' ? ' (' . functions::escape_html($parcelDimUnit) . ')' : ''; ?></label>
+                <input class="form-control" type="text" inputmode="decimal" id="parcel_length" name="parcel_length" value="<?php echo functions::escape_attr($parcelDefaults['length']); ?>">
+              </div>
+            </div>
+            <div class="col-sm-3">
+              <div class="form-group">
+                <label for="parcel_width"><?php echo language::translate('title_width', 'Width'); ?><?php echo $parcelDimUnit !== '' ? ' (' . functions::escape_html($parcelDimUnit) . ')' : ''; ?></label>
+                <input class="form-control" type="text" inputmode="decimal" id="parcel_width" name="parcel_width" value="<?php echo functions::escape_attr($parcelDefaults['width']); ?>">
+              </div>
+            </div>
+            <div class="col-sm-3">
+              <div class="form-group">
+                <label for="parcel_height"><?php echo language::translate('title_height', 'Height'); ?><?php echo $parcelDimUnit !== '' ? ' (' . functions::escape_html($parcelDimUnit) . ')' : ''; ?></label>
+                <input class="form-control" type="text" inputmode="decimal" id="parcel_height" name="parcel_height" value="<?php echo functions::escape_attr($parcelDefaults['height']); ?>">
+              </div>
+            </div>
+            <div class="col-sm-3">
+              <div class="form-group">
+                <label for="parcel_weight"><?php echo language::translate('title_weight', 'Weight'); ?><?php echo $parcelWeightUnit !== '' ? ' (' . functions::escape_html($parcelWeightUnit) . ')' : ''; ?></label>
+                <input class="form-control" type="text" inputmode="decimal" id="parcel_weight" name="parcel_weight" value="<?php echo functions::escape_attr($parcelDefaults['weight']); ?>">
+              </div>
+            </div>
+          </div>
           <button class="btn btn-primary" type="submit"><?php echo functions::draw_fonticon('fa-refresh'); ?> <?php echo language::translate('title_get_rates', 'Get Rates'); ?></button>
         <?php echo functions::form_draw_form_end(); ?>
       </div>
     </div>
 
     <?php if ($preparedRates !== []) { ?>
-    <h3><?php echo language::translate('title_shippo_available_rates', 'Available Rates'); ?></h3>
+    <h3 id="shippo_rates"><?php echo language::translate('title_shippo_available_rates', 'Available Rates'); ?></h3>
     <table class="table table-striped">
       <thead>
         <tr>
@@ -254,8 +431,14 @@ if (!is_array($shipping) || empty($shipping['address1'])) {
       <tr>
         <th><?php echo language::translate('title_rate_id', 'Rate ID'); ?></th>
         <td><code><?php echo functions::escape_html($pending['rate_id']); ?></code></td>
+        <?php if ($pendingDisplay !== null && $pendingDisplay['carrier'] !== '') { ?>
+        <th><?php echo language::translate('title_carrier', 'Carrier'); ?></th>
+        <td><?php echo functions::escape_html($pendingDisplay['carrier']); ?><?php if ($pendingDisplay['actual_carrier'] !== '' && $pendingDisplay['actual_carrier'] !== $pendingDisplay['carrier']) { ?> <span class="text-muted small">(<?php echo functions::escape_html($pendingDisplay['actual_carrier']); ?>)</span><?php } ?></td>
+        <th><?php echo language::translate('title_service', 'Service'); ?></th>
+        <td><?php echo functions::escape_html($pendingDisplay['service']); ?><?php if ($pendingDisplay['actual_service'] !== '' && $pendingDisplay['actual_service'] !== $pendingDisplay['service']) { ?> <span class="text-muted small">(<?php echo functions::escape_html($pendingDisplay['actual_service']); ?>)</span><?php } ?></td>
+        <?php } ?>
         <th><?php echo language::translate('title_amount', 'Amount'); ?></th>
-        <td><?php echo currency::format((float) $pending['amount'], false, (string) $pending['currency']); ?></td>
+        <td><?php echo currency::format($quotedAmount, false, (string) ($pending['currency'] !== '' ? $pending['currency'] : $order->data['currency_code'])); ?></td>
         <td class="text-end">
           <?php echo functions::form_draw_form_begin('shippo_buy_pending', 'post'); ?>
             <?php echo functions::form_draw_hidden_field('action', 'buy'); ?>
@@ -289,14 +472,17 @@ if (!is_array($shipping) || empty($shipping['address1'])) {
       </thead>
       <tbody>
         <?php foreach ($labels as $label) { ?>
+        <?php $labelAmount = (float) $label['amount']; ?>
+        <?php if ($labelAmount <= 0 && $label['status'] === 'quoted') { $labelAmount = $orderShippingFee; } ?>
+        <?php $display = RateFilter::labelDisplayNames($orderShippingOptionId, (string) $label['carrier'], (string) $label['service_level']); ?>
         <tr>
           <td>
             <?php echo functions::escape_html($label['status']); ?>
             <?php if (!empty($label['test'])) { ?><span class="badge bg-secondary">TEST</span><?php } ?>
           </td>
-          <td><?php echo functions::escape_html($label['carrier']); ?></td>
-          <td><?php echo functions::escape_html($label['service_level']); ?></td>
-          <td class="text-end"><?php echo $label['amount'] > 0 ? currency::format((float) $label['amount'], false, $label['currency'] !== '' ? $label['currency'] : null) : '-'; ?></td>
+          <td><?php echo functions::escape_html($display['carrier']); ?><?php if ($display['actual_carrier'] !== '' && $display['actual_carrier'] !== $display['carrier']) { ?> <span class="text-muted small">(<?php echo functions::escape_html($display['actual_carrier']); ?>)</span><?php } ?></td>
+          <td><?php echo functions::escape_html($display['service']); ?><?php if ($display['actual_service'] !== '' && $display['actual_service'] !== $display['service']) { ?> <span class="text-muted small">(<?php echo functions::escape_html($display['actual_service']); ?>)</span><?php } ?></td>
+          <td class="text-end"><?php echo $labelAmount > 0 ? currency::format($labelAmount, false, $label['currency'] !== '' ? $label['currency'] : null) : '-'; ?></td>
           <td>
             <?php if ($label['tracking_number'] !== '') { ?>
             <?php if ($label['tracking_url'] !== '') { ?>
@@ -309,7 +495,11 @@ if (!is_array($shipping) || empty($shipping['address1'])) {
           <td><?php echo language::strftime(language::$selected['format_datetime'], strtotime($label['date_created'])); ?></td>
           <td class="text-end">
             <?php if ($label['label_url'] !== '') { ?>
-            <a class="btn btn-default btn-sm" href="<?php echo functions::escape_html($label['label_url']); ?>" target="_blank" rel="noopener"><?php echo functions::draw_fonticon('fa-print'); ?> <?php echo language::translate('title_print', 'Print'); ?></a>
+            <?php echo functions::form_draw_form_begin('shippo_print_' . (int) $label['id'], 'post', false, false, 'style="display:inline"'); ?>
+              <?php echo functions::form_draw_hidden_field('action', 'print'); ?>
+              <?php echo functions::form_draw_hidden_field('label_id', (string) $label['id']); ?>
+              <button class="btn btn-default btn-sm" type="submit" title="<?php echo functions::escape_attr(language::translate('text_shippo_print_hint', 'Opens a fresh label download (stored label links expire).')); ?>"><?php echo functions::draw_fonticon('fa-print'); ?> <?php echo language::translate('title_print', 'Print'); ?></button>
+            <?php echo functions::form_draw_form_end(); ?>
             <?php } ?>
 
             <?php if ($label['tracking_number'] !== '' && $label['carrier'] !== '') { ?>
@@ -326,6 +516,10 @@ if (!is_array($shipping) || empty($shipping['address1'])) {
               <?php echo functions::form_draw_hidden_field('label_id', (string) $label['id']); ?>
               <button class="btn btn-danger btn-sm" type="submit" onclick="return confirm(<?php echo functions::escape_attr(json_encode(language::translate('text_shippo_confirm_refund', 'Request a refund for this label?'))); ?>);"><?php echo functions::draw_fonticon('fa-undo'); ?></button>
             <?php echo functions::form_draw_form_end(); ?>
+            <?php } ?>
+
+            <?php if (str_starts_with((string) $label['status'], 'REFUND')) { ?>
+            <a class="btn btn-success btn-sm" href="<?php echo document::href_link('', ['app' => 'shippo', 'doc' => 'order', 'order_id' => $orderId, 'quote' => 1]); ?>#shippo_rates" title="<?php echo functions::escape_attr(language::translate('text_shippo_buy_replacement_hint', 'Quote fresh rates and buy a replacement label for this order.')); ?>"><?php echo functions::draw_fonticon('fa-shopping-cart'); ?> <?php echo language::translate('title_buy_replacement_label', 'Buy new label'); ?></a>
             <?php } ?>
           </td>
         </tr>

@@ -60,6 +60,17 @@ final class ClientTest extends TestCase
         self::assertFalse($body['async']);
     }
 
+    public function testGetRateEncodesId(): void
+    {
+        $this->http->queueJson(['object_id' => 'rate 1', 'provider' => 'USPS']);
+
+        $result = $this->client->getRate('rate 1');
+
+        self::assertSame('USPS', $result['provider']);
+        self::assertSame('GET', $this->http->requests[0]['method']);
+        self::assertSame('/rates/rate%201', parse_url((string) $this->http->requests[0]['url'], PHP_URL_PATH));
+    }
+
     public function testGetRatesUnwrapsResults(): void
     {
         $this->http->queueJson(['results' => [['object_id' => 'rate_1']]]);
@@ -69,6 +80,20 @@ final class ClientTest extends TestCase
         self::assertSame([['object_id' => 'rate_1']], $rates);
         self::assertStringContainsString('/shipments/shipment_1/rates/', (string) $this->http->requests[0]['url']);
         self::assertStringContainsString('currency=USD', (string) $this->http->requests[0]['url']);
+    }
+
+    public function testRefundSendsTransactionId(): void
+    {
+        $this->http->queueJson(['object_id' => 'refund_1', 'status' => 'PENDING']);
+
+        $result = $this->client->refund('transaction_1');
+
+        self::assertSame('refund_1', $result['object_id']);
+        $body = json_decode((string) $this->http->requests[0]['body'], true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame('POST', $this->http->requests[0]['method']);
+        self::assertStringEndsWith('/refunds/', (string) parse_url((string) $this->http->requests[0]['url'], PHP_URL_PATH));
+        self::assertSame('transaction_1', $body['transaction']);
+        self::assertFalse($body['async']);
     }
 
     public function testTrackEncodesCarrierAndTrackingNumber(): void

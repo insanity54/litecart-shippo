@@ -61,6 +61,14 @@ final class Client
     /**
      * @return array<string, mixed>
      */
+    public function getRate(string $rateId): array
+    {
+        return $this->request('GET', '/rates/' . rawurlencode($rateId));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
     public function buyLabel(
         string $rateId,
         string $labelFileType = 'PDF_4x6',

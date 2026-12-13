@@ -7,6 +7,120 @@ namespace LiteCartShippo\Domain;
 final class RateFilter
 {
     /**
+     * Shippo's own logo (from their docs site), shown for the synthetic
+     * test carrier below. Remote https icons are rendered as-is by the
+     * checkout vMod.
+     */
+    public const TEST_CARRIER_LOGO = 'https://docs.goshippo.com/logo/light.svg';
+
+    public const TEST_CARRIER_NAME = 'Shippo test carrier';
+
+    public const TEST_CARRIER_DESCRIPTION = 'for testing only';
+
+    public static function isTestToken(string $apiToken): bool
+    {
+        return str_contains($apiToken, 'shippo_test_');
+    }
+
+    /**
+     * The synthetic "Shippo test carrier" checkout option shown when a
+     * test token is configured: Shippo's test-mode rates are placeholder
+     * carrier rates, so checkout gets one clearly-labelled test option
+     * (backed by the cheapest real test rate for label purchasing).
+     *
+     * @param array<string, mixed> $settings
+     * @return array<string, mixed>
+     */
+    public static function testCarrierOption(float $cost, array $settings): array
+    {
+        return [
+            'id' => 'test',
+            'icon' => self::TEST_CARRIER_LOGO,
+            'title' => self::TEST_CARRIER_NAME,
+            'name' => self::TEST_CARRIER_NAME,
+            'description' => self::TEST_CARRIER_DESCRIPTION,
+            'fields' => '',
+            'cost' => round($cost, 2),
+            'tax_class_id' => (int) ($settings['tax_class_id'] ?? 0),
+            'exclude_cheapest' => false,
+        ];
+    }
+
+    /**
+     * Carrier/service names to display for a label row.
+     *
+     * The synthetic test carrier is only a checkout display: the label
+     * behind it is really bought on the cheapest test rate (e.g. USPS),
+     * and that actual carrier is what tracking calls need, so it stays
+     * in the database column. For orders where the customer selected
+     * the test carrier, admin lists therefore show the selected names
+     * and keep the actual backing rate available for display alongside.
+     *
+     * @return array{carrier: string, service: string, actual_carrier: string, actual_service: string}
+     */
+    public static function labelDisplayNames(string $shippingOptionId, string $carrier, string $serviceLevel): array
+    {
+        if ($shippingOptionId === 'sm_shippo:test') {
+            return [
+                'carrier' => self::TEST_CARRIER_NAME,
+                'service' => self::TEST_CARRIER_DESCRIPTION,
+                'actual_carrier' => $carrier,
+                'actual_service' => $serviceLevel,
+            ];
+        }
+
+        return [
+            'carrier' => $carrier,
+            'service' => $serviceLevel,
+            'actual_carrier' => $carrier,
+            'actual_service' => $serviceLevel,
+        ];
+    }
+
+    /**
+     * The amount to record for a checkout-selected ("quoted") rate: the
+     * cost the customer was charged for shipping, in the order currency.
+     *
+     * Prefer the cost captured in the session rate mapping when options()
+     * built the option. LiteCart cannot be relied on for the other
+     * sources alone: it reloads the saved order before after_process()
+     * and the database only stores the shipping option id/name, so
+     * shipping_option['cost'] is usually gone by then. The persisted
+     * ot_shipping_fee order-total row (the shipping line the customer
+     * actually paid) is the fallback.
+     *
+     * @param array<string, mixed> $recorded           Session rate mapping, if any.
+     * @param mixed                $shippingOptionCost $order['shipping_option']['cost'] if present.
+     * @param array<int|string, mixed> $orderTotals    $order['order_total'] rows.
+     */
+    public static function checkoutShippingCost(array $recorded, mixed $shippingOptionCost, array $orderTotals): float
+    {
+        if (isset($recorded['cost']) && is_numeric($recorded['cost'])) {
+            return (float) $recorded['cost'];
+        }
+
+        if (is_numeric($shippingOptionCost)) {
+            return (float) $shippingOptionCost;
+        }
+
+        foreach ($orderTotals as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+
+            // The first ot_shipping_fee row is the gross shipping cost;
+            // a later negative row (free-shipping table) is ignored.
+            if (($row['module_id'] ?? '') === 'ot_shipping_fee'
+                && is_numeric($row['value'] ?? null)
+                && (float) $row['value'] > 0) {
+                return (float) $row['value'];
+            }
+        }
+
+        return 0.0;
+    }
+
+    /**
      * @param array<string, mixed> $shipment
      * @param array<string, mixed> $settings
      * @param callable(float, string, string): (float|null)|null $convert

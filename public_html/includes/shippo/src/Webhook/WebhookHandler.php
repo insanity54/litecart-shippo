@@ -4,13 +4,18 @@ declare(strict_types=1);
 
 namespace LiteCartShippo\Webhook;
 
+use LiteCartShippo\Domain\OrderStatusUpdaterInterface;
+use LiteCartShippo\Domain\TrackingStatusMapper;
+
 final class WebhookHandler
 {
     private LabelRepositoryInterface $labels;
+    private ?OrderStatusUpdaterInterface $orderStatuses;
 
-    public function __construct(LabelRepositoryInterface $labels)
+    public function __construct(LabelRepositoryInterface $labels, ?OrderStatusUpdaterInterface $orderStatuses = null)
     {
         $this->labels = $labels;
+        $this->orderStatuses = $orderStatuses;
     }
 
     /**
@@ -22,7 +27,20 @@ final class WebhookHandler
         $data = $payload['data'] ?? null;
 
         if (!is_array($data)) {
-            return 'ignored';
+            // Real Shippo deliveries arrive as raw objects without the
+            // {event, data} envelope shown in the docs examples (and
+            // used by the portal's sample sender): a bare Tracking
+            // object for track_updated, a bare Transaction object for
+            // transaction events. Accept both shapes.
+            if (self::isRawTrack($payload)) {
+                $event = 'track_updated';
+                $data = $payload;
+            } elseif (self::isRawTransaction($payload)) {
+                $event = 'transaction_updated';
+                $data = $payload;
+            } else {
+                return 'ignored';
+            }
         }
 
         switch ($event) {
@@ -49,6 +67,11 @@ final class WebhookHandler
         }
 
         $status = $data['tracking_status'] ?? null;
+        if (is_string($status)) {
+            // Some payloads carry only the status code, no substatus.
+            $status = ['status' => $status];
+        }
+
         if (!is_array($status)) {
             return 'ignored';
         }
@@ -68,7 +91,21 @@ final class WebhookHandler
             $update['tracking_url'] = (string) $data['tracking_url_provider'];
         }
 
+        // Resolve the label first so its order can be advanced below.
+        // (findByTrackingNumber returns the most recently created row
+        // for the number; updateByTrackingNumber refreshes them all.)
+        $label = $this->labels->findByTrackingNumber($trackingNumber);
+
         $this->labels->updateByTrackingNumber($trackingNumber, $update);
+
+        if ($this->orderStatuses !== null && is_array($label)) {
+            $orderId = (int) ($label['order_id'] ?? 0);
+            $targetState = TrackingStatusMapper::targetStateFor($status);
+
+            if ($orderId > 0 && $targetState !== null) {
+                $this->orderStatuses->applyToState($orderId, $targetState);
+            }
+        }
 
         return 'track_updated';
     }
@@ -110,5 +147,25 @@ final class WebhookHandler
         $this->labels->updateByTransactionId($transactionId, $update);
 
         return 'transaction_updated';
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    private static function isRawTrack(array $payload): bool
+    {
+        return isset($payload['tracking_number'])
+            && is_array($payload['tracking_status'] ?? null)
+            && array_key_exists('tracking_history', $payload);
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    private static function isRawTransaction(array $payload): bool
+    {
+        return isset($payload['object_id'])
+            && (array_key_exists('label_url', $payload) || array_key_exists('rate', $payload))
+            && !array_key_exists('tracking_history', $payload);
     }
 }

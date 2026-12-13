@@ -11,9 +11,12 @@ final class OrderShipmentMapper
     /**
      * @param array<string, mixed> $order
      * @param array<string, mixed> $settings
+     * @param array<string, mixed>|null $parcelOverride length/width/height/weight
+     *        in the settings' dim/weight units, e.g. entered by staff on the
+     *        admin order screen when the actual box differs from the items.
      * @return array<string, mixed>
      */
-    public static function build(array $order, array $settings): array
+    public static function build(array $order, array $settings, ?array $parcelOverride = null): array
     {
         $items = $order['items'] ?? null;
         if (!is_array($items) || $items === []) {
@@ -27,17 +30,11 @@ final class OrderShipmentMapper
             throw new InvalidArgumentException('The shipping address is incomplete.');
         }
 
-        $weightUnit = (string) ($settings['weight_unit'] ?? '');
-        if ($weightUnit === '') {
-            $weightUnit = (string) ($order['weight_class'] ?? 'lb');
-        }
+        [$weightUnit, $dimensionUnit] = self::units($order, $settings);
 
-        $dimensionUnit = (string) ($settings['dim_unit'] ?? 'in');
-
-        $weightUnit = Units::shippoWeightUnit($weightUnit);
-        $dimensionUnit = Units::shippoLengthUnit($dimensionUnit);
-
-        $parcel = self::parcel($items, $settings, $weightUnit, $dimensionUnit);
+        $parcel = $parcelOverride !== null
+            ? self::parcelOverride($parcelOverride, $weightUnit, $dimensionUnit)
+            : self::parcel($items, $settings, $weightUnit, $dimensionUnit);
 
         $payload = [
             'address_from' => $from,
@@ -62,6 +59,74 @@ final class OrderShipmentMapper
         }
 
         return $payload;
+    }
+
+    /**
+     * The single parcel build() would create from the order items:
+     * summed weights, largest item dimensions, module defaults as
+     * fallback. Used to prefill the admin parcel fields.
+     *
+     * @param array<string, mixed> $order
+     * @param array<string, mixed> $settings
+     * @return array<string, string>
+     */
+    public static function defaultParcel(array $order, array $settings): array
+    {
+        $items = $order['items'] ?? null;
+        if (!is_array($items) || $items === []) {
+            throw new InvalidArgumentException('Cannot build a Shippo parcel for an order without items.');
+        }
+
+        [$weightUnit, $dimensionUnit] = self::units($order, $settings);
+
+        return self::parcel($items, $settings, $weightUnit, $dimensionUnit);
+    }
+
+    /**
+     * @param array<string, mixed> $order
+     * @param array<string, mixed> $settings
+     * @return array{0: string, 1: string} Shippo weight and length units
+     */
+    private static function units(array $order, array $settings): array
+    {
+        $weightUnit = (string) ($settings['weight_unit'] ?? '');
+        if ($weightUnit === '') {
+            $weightUnit = (string) ($order['weight_class'] ?? 'lb');
+        }
+
+        $dimensionUnit = (string) ($settings['dim_unit'] ?? 'in');
+
+        return [
+            Units::shippoWeightUnit($weightUnit),
+            Units::shippoLengthUnit($dimensionUnit),
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $override length/width/height/weight in
+     *        the $weightUnit/$dimensionUnit units
+     * @return array<string, string>
+     */
+    private static function parcelOverride(array $override, string $weightUnit, string $dimensionUnit): array
+    {
+        $values = [];
+        foreach (['length', 'width', 'height', 'weight'] as $field) {
+            $raw = $override[$field] ?? null;
+            if (!is_numeric($raw) || (float) $raw <= 0.0) {
+                throw new InvalidArgumentException('Parcel ' . $field . ' must be a positive number.');
+            }
+
+            $values[$field] = self::decimal((float) $raw);
+        }
+
+        return [
+            'length' => $values['length'],
+            'width' => $values['width'],
+            'height' => $values['height'],
+            'distance_unit' => $dimensionUnit,
+            'weight' => $values['weight'],
+            'mass_unit' => $weightUnit,
+        ];
     }
 
     /**

@@ -15,7 +15,7 @@ use LiteCartShippo\LiteCart\ServiceFactory;
 class sm_shippo
 {
     public $id = __CLASS__;
-    public $name = 'Shippo Live Rates';
+    public $name = 'Shippo Integration';
     public $description = '';
     public $author = 'insanity54';
     public $version = '0.1.0';
@@ -24,7 +24,15 @@ class sm_shippo
 
     public function __construct()
     {
-        $this->name = language::translate(__CLASS__ . ':title', 'Shippo Live Rates');
+        $this->name = language::translate(__CLASS__ . ':title', 'Shippo Integration');
+
+        // Stores installed before the rename have 'Shippo Live Rates'
+        // seeded into the translations table, which wins over the new
+        // default above. Migrate that old default; titles customized
+        // by the merchant are left alone.
+        if ($this->name === 'Shippo Live Rates') {
+            $this->name = 'Shippo Integration';
+        }
     }
 
     /**
@@ -136,13 +144,54 @@ class sm_shippo
                 }
             );
 
+            // Identify the cheapest built option (by its real rate id,
+            // before remapping) for the test-carrier mapping below.
+            $cheapestRateId = '';
+            $cheapestCost = null;
+            foreach ($options as $builtOption) {
+                $builtCost = (float) ($builtOption['cost'] ?? 0);
+                if ($cheapestCost === null || $builtCost < $cheapestCost) {
+                    $cheapestCost = $builtCost;
+                    $cheapestRateId = (string) ($builtOption['id'] ?? '');
+                }
+            }
+
             foreach ($options as &$option) {
                 $realId = (string) ($option['id'] ?? '');
                 if (isset($shortByRealId[$realId])) {
-                    $option['id'] = $shortByRealId[$realId];
+                    $shortId = $shortByRealId[$realId];
+                    $option['id'] = $shortId;
+
+                    // Remember the checkout cost alongside the rate ids:
+                    // after_process() cannot recover it from the order,
+                    // because LiteCart reloads the saved order (which
+                    // only persists the shipping option id/name) before
+                    // calling it.
+                    if (isset(session::$data['shippo']['rates'][$shortId]) && is_array(session::$data['shippo']['rates'][$shortId])) {
+                        session::$data['shippo']['rates'][$shortId]['cost'] = (float) ($option['cost'] ?? 0);
+                        session::$data['shippo']['rates'][$shortId]['currency'] = $currency_code;
+                    }
                 }
             }
             unset($option);
+
+            // Test tokens: show a clearly-labelled Shippo test carrier
+            // first, backed by the cheapest real test rate so that label
+            // purchasing from the admin screen still works.
+            if (RateFilter::isTestToken((string) ($this->settings['api_token'] ?? ''))) {
+                $testCost = $cheapestCost ?? (float) ($this->settings['fallback_cost'] ?? 0);
+
+                if ($cheapestRateId !== '') {
+                    session::$data['shippo']['rates']['test'] = [
+                        'rate_id' => $cheapestRateId,
+                        'shipment_id' => (string) ($shipment['object_id'] ?? ''),
+                        'cost' => $testCost,
+                        'currency' => $currency_code,
+                    ];
+                }
+
+                array_unshift($options, RateFilter::testCarrierOption($testCost, $this->settings));
+            }
 
             if ($options === []) {
                 return $this->fallbackOption($currency_code);
@@ -155,6 +204,17 @@ class sm_shippo
         } catch (Throwable $e) {
             if (!empty($this->settings['debug'])) {
                 error_log('Shippo checkout rates: ' . $e->getMessage());
+            }
+
+            // In test mode the synthetic test carrier needs no API
+            // response, so it can still be shown when the API fails.
+            if (RateFilter::isTestToken((string) ($this->settings['api_token'] ?? ''))) {
+                return [
+                    'title' => $this->name,
+                    'options' => [
+                        RateFilter::testCarrierOption((float) ($this->settings['fallback_cost'] ?? 0), $this->settings),
+                    ],
+                ];
             }
 
             return $this->fallbackOption($currency_code);
@@ -214,14 +274,34 @@ class sm_shippo
                 $shipmentId = $recorded;
             }
 
+            // The synthetic test carrier is only backed by a real test
+            // rate when options() registered one this session; without
+            // it there is nothing purchasable to hand off.
+            if ($rateId === 'test' && $recorded === null) {
+                return;
+            }
+
+            // Amount the customer was charged for shipping. LiteCart
+            // reloads the saved order before after_process(), and only
+            // the shipping option id/name survive that reload, so the
+            // cost has to come from the session mapping captured in
+            // options() -- with the persisted ot_shipping_fee order
+            // total as fallback. ($order->data['shipping_option']
+            // ['cost'] alone recorded $0.00 for every quoted rate.)
+            $amount = RateFilter::checkoutShippingCost(
+                is_array($recorded) ? $recorded : [],
+                $order->data['shipping_option']['cost'] ?? null,
+                is_array($order->data['order_total'] ?? null) ? $order->data['order_total'] : []
+            );
+
             $repository->create([
                 'order_id' => (int) $order->data['id'],
                 'shipment_id' => $shipmentId,
                 'rate_id' => $realRateId,
                 'status' => 'quoted',
                 'test' => !empty($this->settings['api_token']) && str_starts_with((string) $this->settings['api_token'], 'shippo_test_'),
-                'amount' => (float) ($order->data['shipping_option']['cost'] ?? 0),
-                'currency' => (string) $order->data['currency_code'],
+                'amount' => $amount,
+                'currency' => (string) ((is_array($recorded) && !empty($recorded['currency'])) ? $recorded['currency'] : $order->data['currency_code']),
                 'metadata' => 'LiteCart order #' . (int) $order->data['id'],
                 'label_file_type' => (string) ($this->settings['label_file_type'] ?? 'PDF_4x6'),
             ]);
@@ -527,6 +607,13 @@ class sm_shippo
                 'title' => language::translate(__CLASS__ . ':title_webhook_token', 'Webhook Token'),
                 'description' => language::translate(__CLASS__ . ':description_webhook_token', 'Append ?token=... to the Shippo webhook URL.'),
                 'function' => 'password()',
+            ],
+            [
+                'key' => 'webhook_update_order_status',
+                'default_value' => '1',
+                'title' => language::translate(__CLASS__ . ':title_webhook_update_order_status', 'Update Order Statuses from Webhooks'),
+                'description' => language::translate(__CLASS__ . ':description_webhook_update_order_status', 'Advance the linked order status when Shippo sends track_updated (Dispatched / In Transit / Delayed / Delivered / Returned). Disable to only refresh label statuses.'),
+                'function' => 'toggle("e/d")',
             ],
             [
                 'key' => 'debug',

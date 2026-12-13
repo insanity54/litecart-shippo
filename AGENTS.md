@@ -32,7 +32,20 @@ contact Shippo.
 - `admin/shippo.app/` is auto-discovered by LiteCart (`config.inc.php` declares
   menu/docs). The order screen handles quote/buy/refund/track POSTs.
 - `includes/routes/url_shippo_webhook.inc.php` + `pages/shippo_webhook.inc.php`
-  receive Shippo webhooks. The route is auto-loaded from `includes/routes/`.
+  receive Shippo webhooks at `shippo/webhook?token=...` (route auto-loaded
+  from `includes/routes/`). `track_updated` refreshes the label row and
+  advances the linked order by LiteCart status `state`
+  (dispatched/in_transit/delayed/delivered/returned) via
+  `TrackingStatusMapper` + `OrderStatusUpdater`, unless the shipping
+  module's `webhook_update_order_status` toggle is off. There is no cron
+  polling: the admin order screen's manual **Track** button applies the
+  same mapping on demand. Real Shippo deliveries arrive as bare
+  Tracking/Transaction objects without the `{event, data}` envelope (the
+  portal sample sender uses the envelope) — `WebhookHandler` accepts both;
+  do not test with crafted envelope payloads only. In test mode only
+  `carrier=shippo` mock tracks (`SHIPPO_TRANSIT`, `SHIPPO_DELIVERED`, …)
+  exist, and registering one via `POST /tracks/` fires a real
+  `track_updated`.
 - `vmods/shippo_order_link.xml` adds a Shippo button to the order editor.
 - `vmods/shippo_checkout_rates.xml` changes the default checkout shipping view
   to render Shippo's per-rate `title` (carrier + service), `description`
