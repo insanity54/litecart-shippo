@@ -56,12 +56,40 @@ class sm_shippo
         try {
             $payload = OrderShipmentMapper::build($order, $this->settings);
             $cacheKey = RateCache::key($payload, $currency_code);
-            $shipment = RateCache::get($cacheKey);
 
-            if ($shipment === null) {
-                $shipment = ServiceFactory::client($this->settings)->createShipment($payload);
-                RateCache::set($cacheKey, $shipment);
+            // Memoize the quoted shipment in the session. Checkout
+            // validation re-runs options() after the payment gateway
+            // redirect; if the file cache has been invalidated by then
+            // (TTL expiry, system cache clear), a freshly created
+            // shipment would carry new rate object ids and the
+            // customer's selection would no longer exist.
+            if (!isset(session::$data['shippo']['shipments']) || !is_array(session::$data['shippo']['shipments'])) {
+                session::$data['shippo']['shipments'] = [];
             }
+
+            $shipment = session::$data['shippo']['shipments'][$cacheKey] ?? null;
+
+            if (!is_array($shipment)) {
+                $shipment = RateCache::get($cacheKey);
+
+                if ($shipment === null) {
+                    $shipment = ServiceFactory::client($this->settings)->createShipment($payload);
+                    RateCache::set($cacheKey, $shipment);
+                }
+
+                session::$data['shippo']['shipments'][$cacheKey] = $shipment;
+
+                while (count(session::$data['shippo']['shipments']) > 5) {
+                    unset(session::$data['shippo']['shipments'][array_key_first(session::$data['shippo']['shipments'])]);
+                }
+            }
+
+            // Checkout option ids must be short (LiteCart stores
+            // "sm_shippo:<id>" in a varchar(32) column) and stable
+            // across regenerated shipments, so map each real Shippo
+            // rate id to a deterministic short id and remember the
+            // real ids for label purchasing in after_process().
+            $shortByRealId = [];
 
             if (isset($shipment['object_id']) && isset($shipment['rates']) && is_array($shipment['rates'])) {
                 if (!isset(session::$data['shippo']['rates']) || !is_array(session::$data['shippo']['rates'])) {
@@ -69,9 +97,25 @@ class sm_shippo
                 }
 
                 foreach ($shipment['rates'] as $rate) {
-                    if (is_array($rate) && !empty($rate['object_id'])) {
-                        session::$data['shippo']['rates'][(string) $rate['object_id']] = (string) $shipment['object_id'];
+                    if (!is_array($rate) || empty($rate['object_id'])) {
+                        continue;
                     }
+
+                    $realId = (string) $rate['object_id'];
+                    $baseId = RateFilter::optionId($rate);
+                    $shortId = $baseId;
+                    $suffix = 2;
+
+                    while (in_array($shortId, $shortByRealId, true)) {
+                        $shortId = $baseId . '-' . $suffix;
+                        $suffix++;
+                    }
+
+                    $shortByRealId[$realId] = $shortId;
+                    session::$data['shippo']['rates'][$shortId] = [
+                        'rate_id' => $realId,
+                        'shipment_id' => (string) $shipment['object_id'],
+                    ];
                 }
             }
 
@@ -91,6 +135,14 @@ class sm_shippo
                     return (float) currency::convert($amount, $from, $to);
                 }
             );
+
+            foreach ($options as &$option) {
+                $realId = (string) ($option['id'] ?? '');
+                if (isset($shortByRealId[$realId])) {
+                    $option['id'] = $shortByRealId[$realId];
+                }
+            }
+            unset($option);
 
             if ($options === []) {
                 return $this->fallbackOption($currency_code);
@@ -151,14 +203,21 @@ class sm_shippo
             }
 
             $shipmentId = '';
-            if (isset(session::$data['shippo']['rates'][$rateId]) && is_string(session::$data['shippo']['rates'][$rateId])) {
-                $shipmentId = session::$data['shippo']['rates'][$rateId];
+            $realRateId = $rateId;
+            $recorded = session::$data['shippo']['rates'][$rateId] ?? null;
+
+            if (is_array($recorded)) {
+                $realRateId = (string) ($recorded['rate_id'] ?? $rateId);
+                $shipmentId = (string) ($recorded['shipment_id'] ?? '');
+            } elseif (is_string($recorded)) {
+                // Legacy session mapping from before short option ids.
+                $shipmentId = $recorded;
             }
 
             $repository->create([
                 'order_id' => (int) $order->data['id'],
                 'shipment_id' => $shipmentId,
-                'rate_id' => $rateId,
+                'rate_id' => $realRateId,
                 'status' => 'quoted',
                 'test' => !empty($this->settings['api_token']) && str_starts_with((string) $this->settings['api_token'], 'shippo_test_'),
                 'amount' => (float) ($order->data['shipping_option']['cost'] ?? 0),

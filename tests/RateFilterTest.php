@@ -205,4 +205,30 @@ final class RateFilterTest extends TestCase
 
         self::assertSame(['rate_pm'], array_column($filtered, 'id'));
     }
+
+    public function testOptionIdIsStableAcrossShipmentsAndFitsLiteCartColumn(): void
+    {
+        // Regenerated Shippo shipments mint new rate object ids. The
+        // checkout option id must survive that (core validation
+        // re-fetches options after the payment redirect) and must fit
+        // in LiteCart's "sm_shippo:<id>" varchar(32) column.
+        $first = [
+            'object_id' => '11111111-2222-3333-4444-555555555555',
+            'provider' => 'USPS',
+            'servicelevel' => ['name' => 'Ground Advantage', 'token' => 'usps_ground_advantage'],
+            'amount' => '5.47',
+            'currency' => 'USD',
+            'estimated_days' => 2,
+        ];
+        $regenerated = $first;
+        $regenerated['object_id'] = '99999999-8888-7777-6666-555555555555';
+
+        $otherService = $first;
+        $otherService['servicelevel'] = ['name' => 'Priority Mail', 'token' => 'usps_priority'];
+        $otherService['amount'] = '8.41';
+
+        self::assertSame(RateFilter::optionId($first), RateFilter::optionId($regenerated));
+        self::assertSame(20, strlen(RateFilter::optionId($first)));
+        self::assertNotSame(RateFilter::optionId($first), RateFilter::optionId($otherService));
+    }
 }

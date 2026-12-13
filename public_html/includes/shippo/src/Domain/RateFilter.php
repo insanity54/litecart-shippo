@@ -122,6 +122,32 @@ final class RateFilter
         return array_slice($options, 0, $maxOptions);
     }
 
+    /**
+     * Stable, short option id for a raw Shippo rate.
+     *
+     * LiteCart stores shipping option ids as `module_id:option_id` in a
+     * varchar(32) column, so the option id must fit alongside the
+     * `sm_shippo:` prefix (max 22 chars; 20 here leaves room for a
+     * de-duplication suffix). The id is derived from the rate's service
+     * and price rather than Shippo's per-shipment object_id, so it is
+     * identical when the same quote is regenerated — core order
+     * validation re-fetches options on the payment-gateway return and
+     * rejects the order if the selected id is no longer present.
+     *
+     * @param array<string, mixed> $rate
+     */
+    public static function optionId(array $rate): string
+    {
+        $servicelevel = isset($rate['servicelevel']) && is_array($rate['servicelevel']) ? $rate['servicelevel'] : [];
+        $token = strtolower((string) ($rate['servicelevel_token'] ?? $servicelevel['token'] ?? ''));
+        $provider = strtolower((string) ($rate['provider'] ?? ''));
+        $amount = number_format((float) ($rate['amount'] ?? 0), 2, '.', '');
+        $currency = strtoupper((string) ($rate['currency'] ?? ''));
+        $days = (string) (int) ($rate['estimated_days'] ?? 0);
+
+        return substr(hash('sha256', implode('|', [$token, $provider, $amount, $currency, $days])), 0, 20);
+    }
+
     private static function serviceLabel(string $provider, string $serviceName, string $token): string
     {
         $serviceName = trim($serviceName);
