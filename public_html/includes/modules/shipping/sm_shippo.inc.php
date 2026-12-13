@@ -190,8 +190,9 @@ class sm_shippo
                 [
                     'id' => 'fallback',
                     'icon' => (string) ($this->settings['icon'] ?? ''),
+                    'title' => (string) ($this->settings['fallback_title'] ?? 'Shipping'),
                     'name' => (string) ($this->settings['fallback_title'] ?? 'Shipping'),
-                    'description' => '',
+                    'description' => 'Flat rate',
                     'fields' => '',
                     'cost' => $cost,
                     'tax_class_id' => (int) ($this->settings['tax_class_id'] ?? 0),

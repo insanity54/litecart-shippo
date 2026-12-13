@@ -21,10 +21,11 @@ final class RateFilterTest extends TestCase
                     'object_id' => 'rate_usps',
                     'provider' => 'USPS',
                     'servicelevel_token' => 'usps_ground_advantage',
-                    'servicelevel_name' => 'Ground Advantage',
+                    'servicelevel_name' => 'Shipping',
                     'amount' => '5.00',
                     'currency' => 'USD',
                     'estimated_days' => 5,
+                    'provider_image_200' => 'https://cdn.test/usps.png',
                 ],
                 [
                     'object_id' => 'rate_ups',
@@ -52,17 +53,29 @@ final class RateFilterTest extends TestCase
     {
         $options = RateFilter::build(
             $this->shipment(),
-            ['markup_percent' => '10', 'handling_fee' => '1', 'currency_mode' => 'convert'],
+            [
+                'markup_percent' => '10',
+                'handling_fee' => '1',
+                'currency_mode' => 'convert',
+                'icon' => 'images/shipping.png',
+            ],
             'USD',
             static fn (float $amount, string $from, string $to): float => $from === 'EUR' && $to === 'USD' ? $amount * 1.1 : $amount
         );
 
         self::assertCount(3, $options);
         self::assertSame('rate_usps', $options[0]['id']);
+        self::assertSame('USPS Ground Advantage', $options[0]['title']);
+        self::assertSame('USPS Ground Advantage', $options[0]['name']);
+        self::assertSame('https://cdn.test/usps.png', $options[0]['icon']);
+        self::assertSame('Estimated delivery: 5 business days', $options[0]['description']);
         self::assertSame(6.50, $options[0]['cost']);
         self::assertSame('rate_dhl', $options[1]['id']);
+        self::assertSame('DHL Express', $options[1]['title']);
+        self::assertSame('images/shipping.png', $options[1]['icon']);
         self::assertSame(10.68, $options[1]['cost']);
         self::assertSame('rate_ups', $options[2]['id']);
+        self::assertSame('UPS Ground', $options[2]['title']);
         self::assertSame(12.00, $options[2]['cost']);
     }
 

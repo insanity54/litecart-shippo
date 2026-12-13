@@ -29,7 +29,7 @@ final class RateFilter
         $handlingFee = (float) ($settings['handling_fee'] ?? 0);
         $currencyMode = (string) ($settings['currency_mode'] ?? 'convert');
         $taxClassId = (int) ($settings['tax_class_id'] ?? 0);
-        $icon = (string) ($settings['icon'] ?? '');
+        $defaultIcon = trim((string) ($settings['icon'] ?? ''));
         $sort = (string) ($settings['rate_sort'] ?? 'price');
         $maxOptions = max(1, min(50, (int) ($settings['max_options'] ?? 8)));
 
@@ -77,20 +77,21 @@ final class RateFilter
             }
 
             $serviceName = trim((string) ($rate['servicelevel_name'] ?? ''));
-            if ($serviceName === '') {
-                $serviceName = $token !== '' ? $token : 'Shipping';
-            }
+            $serviceLabel = self::serviceLabel($provider, $serviceName, $token);
 
             $estimatedDays = (int) ($rate['estimated_days'] ?? 0);
-            $description = (string) ($rate['duration_terms'] ?? '');
+            $description = trim((string) ($rate['duration_terms'] ?? ''));
             if ($estimatedDays > 0) {
                 $description = 'Estimated delivery: ' . $estimatedDays . ' business day' . ($estimatedDays === 1 ? '' : 's');
             }
 
+            $providerIcon = trim((string) ($rate['provider_image_200'] ?? $rate['provider_image_75'] ?? ''));
+
             $options[] = [
                 'id' => (string) $rate['object_id'],
-                'icon' => $icon,
-                'name' => trim($provider . ' ' . $serviceName),
+                'icon' => $providerIcon !== '' ? $providerIcon : $defaultIcon,
+                'title' => $serviceLabel,
+                'name' => $serviceLabel,
                 'description' => $description,
                 'fields' => '',
                 'cost' => $cost,
@@ -118,6 +119,51 @@ final class RateFilter
         }
 
         return array_slice($options, 0, $maxOptions);
+    }
+
+    private static function serviceLabel(string $provider, string $serviceName, string $token): string
+    {
+        $serviceName = trim($serviceName);
+        $generic = ['', 'shipping', 'rate', 'standard', 'standard shipping', 'ground shipping'];
+
+        if (in_array(strtolower($serviceName), $generic, true) && $token !== '') {
+            $serviceName = self::humanizeToken($token);
+        }
+
+        if ($serviceName === '') {
+            $serviceName = 'Shipping';
+        }
+
+        $providerWords = preg_split('#\s+#', strtolower(trim($provider)), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $firstServiceWord = strtolower((string) strtok($serviceName, ' '));
+
+        if ($provider !== '' && !in_array($firstServiceWord, $providerWords, true)) {
+            return trim($provider . ' ' . $serviceName);
+        }
+
+        return $serviceName;
+    }
+
+    private static function humanizeToken(string $token): string
+    {
+        $acronyms = [
+            'usps' => 'USPS',
+            'ups' => 'UPS',
+            'dhl' => 'DHL',
+            'fedex' => 'FedEx',
+            'dpd' => 'DPD',
+            'gls' => 'GLS',
+            'tnt' => 'TNT',
+            'lso' => 'LSO',
+            'ontrac' => 'OnTrac',
+        ];
+
+        $words = preg_split('#_+#', strtolower($token), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $words = array_map(static function (string $word) use ($acronyms): string {
+            return $acronyms[$word] ?? ucfirst($word);
+        }, $words);
+
+        return trim(implode(' ', $words));
     }
 
     /**

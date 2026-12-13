@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<vmod>
+  <name>Shippo checkout rate labels</name>
+  <version>0.1.0</version>
+  <author>insanity54</author>
+  <description>Shows the carrier/service name and transit time on Shippo checkout rate cards, and supports remote carrier logos.</description>
+
+  <file name="includes/templates/default.catalog/views/box_checkout_shipping.inc.php">
+    <operation method="replace" type="inline">
+      <find><![CDATA[<div class="title"><?php echo $module['title']; ?></div>]]></find>
+      <insert><![CDATA[<div class="title"><?php echo functions::escape_html($module['id'] === 'sm_shippo' && !empty($option['title']) ? $option['title'] : $module['title']); ?></div>]]></insert>
+    </operation>
+
+    <operation method="replace" type="inline">
+      <find><![CDATA[<div class="name"><?php echo $option['name']; ?></div>]]></find>
+      <insert><![CDATA[<div class="name"><?php echo functions::escape_html($module['id'] === 'sm_shippo' ? (string)$option['description'] : $option['name']); ?></div>]]></insert>
+    </operation>
+
+    <operation method="replace" type="inline">
+      <find><![CDATA[<img src="<?php echo document::href_rlink(FS_DIR_STORAGE . functions::image_thumbnail(FS_DIR_STORAGE . $option['icon'], 140, 60, 'FIT_ONLY_BIGGER_USE_WHITESPACING')); ?>">]]></find>
+      <insert><![CDATA[<?php $option_icon = (string)$option['icon']; ?>
+          <img src="<?php echo preg_match('#^https?://#i', $option_icon) ? functions::escape_html($option_icon) : document::href_rlink(FS_DIR_STORAGE . functions::image_thumbnail(FS_DIR_STORAGE . $option_icon, 140, 60, 'FIT_ONLY_BIGGER_USE_WHITESPACING')); ?>" alt="<?php echo functions::escape_html($option['name']); ?>">]]></insert>
+    </operation>
+
+    <operation method="replace" type="inline">
+      <find><![CDATA[<?php if (empty($option['error']) && (!empty($option['description']) || !empty($option['fields']))) { ?>]]></find>
+      <insert><![CDATA[<?php if (empty($option['error']) && (!empty($option['fields']) || ($module['id'] !== 'sm_shippo' && !empty($option['description'])))) { ?>]]></insert>
+    </operation>
+  </file>
+</vmod>

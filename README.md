@@ -8,6 +8,8 @@ purchasing in the admin, tracking updates, and Shippo webhooks.
 ## Features
 
 - Live carrier rates at checkout from the Shippo Shipments API.
+- Checkout cards show the carrier/service name, estimated transit time, and the
+  carrier logo supplied by Shippo.
 - Optional carrier/service allowlists, price or speed sorting, markup, and
   handling fees.
 - Rate and label history in **Admin > Shippo**.
@@ -37,9 +39,17 @@ purchasing in the admin, tracking updates, and Shippo webhooks.
    portal. Subscribe it to `track_updated`, `transaction_created`, and
    `transaction_updated`.
 
-The optional `vmods/shippo_order_link.xml` adds a **Shippo** button to the
-LiteCart order editor. vMods are picked up automatically from the store's
-`vmods/` directory; remove that file if you do not want the button.
+Two optional vMods are included and are picked up automatically from the
+store's `vmods/` directory:
+
+- `shippo_order_link.xml` adds a **Shippo** button to the LiteCart order editor.
+- `shippo_checkout_rates.xml` changes the default checkout template so Shippo
+  rate cards use the carrier/service as the heading, transit time as the
+  subline, and the carrier logo from Shippo. It is scoped to `sm_shippo` so
+  other shipping modules keep their normal labels.
+
+Remove either file if you do not want that behavior. If you use a custom
+checkout theme, port the same template changes into that theme.
 
 ### How checkout rates are built
 

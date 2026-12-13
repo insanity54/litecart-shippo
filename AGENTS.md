@@ -33,9 +33,12 @@ contact Shippo.
   menu/docs). The order screen handles quote/buy/refund/track POSTs.
 - `includes/routes/url_shippo_webhook.inc.php` + `pages/shippo_webhook.inc.php`
   receive Shippo webhooks. The route is auto-loaded from `includes/routes/`.
-- `vmods/shippo_order_link.xml` is optional and modifies the LiteCart order
-  editor with a Shippo button. It matches core text, so re-check it when
-  upgrading LiteCart.
+- `vmods/shippo_order_link.xml` adds a Shippo button to the order editor.
+- `vmods/shippo_checkout_rates.xml` changes the default checkout shipping view
+  to render Shippo's per-rate `title` (carrier + service), `description`
+  (transit time), and remote carrier logo. Keep its template edits scoped to
+  `$module['id'] === 'sm_shippo'`; the template is shared by every shipping
+  module. Both vMods match core text, so re-check them when upgrading LiteCart.
 
 ## LiteCart-specific gotchas
 
