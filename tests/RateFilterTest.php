@@ -143,4 +143,66 @@ final class RateFilterTest extends TestCase
 
         self::assertSame(['valid'], array_column($options, 'id'));
     }
+
+    public function testItReadsNestedServicelevelFromRealShippoPayload(): void
+    {
+        // Shape returned by the Shippo API (verified against cached live
+        // responses): service name/token live in the nested `servicelevel`
+        // object, and test-mode `estimated_days` is a uniform placeholder
+        // while `duration_terms` carries the per-service transit wording.
+        $shipment = [
+            'object_id' => 'shipment_real',
+            'rates' => [
+                [
+                    'object_id' => 'rate_ga',
+                    'provider' => 'USPS',
+                    'servicelevel' => ['name' => 'Ground Advantage', 'token' => 'usps_ground_advantage'],
+                    'amount' => '5.47',
+                    'currency' => 'USD',
+                    'estimated_days' => 2,
+                    'duration_terms' => 'Delivery in 2 to 5 days.',
+                    'provider_image_200' => 'https://cdn.test/USPS.png',
+                ],
+                [
+                    'object_id' => 'rate_pm',
+                    'provider' => 'USPS',
+                    'servicelevel' => ['name' => 'Priority Mail', 'token' => 'usps_priority'],
+                    'amount' => '8.41',
+                    'currency' => 'USD',
+                    'estimated_days' => 2,
+                    'duration_terms' => 'Delivery within 1, 2, or 3 days based on origin and destination.',
+                    'provider_image_200' => 'https://cdn.test/USPS.png',
+                ],
+                [
+                    'object_id' => 'rate_pme',
+                    'provider' => 'USPS',
+                    'servicelevel' => ['name' => 'Priority Mail Express', 'token' => 'usps_priority_express'],
+                    'amount' => '32.51',
+                    'currency' => 'USD',
+                    'estimated_days' => 2,
+                    'duration_terms' => 'Overnight delivery to most U.S. locations.',
+                    'provider_image_200' => 'https://cdn.test/USPS.png',
+                ],
+            ],
+        ];
+
+        $options = RateFilter::build($shipment, [], 'USD');
+
+        self::assertSame(
+            ['USPS Ground Advantage', 'USPS Priority Mail', 'USPS Priority Mail Express'],
+            array_column($options, 'title')
+        );
+        self::assertSame(
+            [
+                'Delivery in 2 to 5 days.',
+                'Delivery within 1, 2, or 3 days based on origin and destination.',
+                'Overnight delivery to most U.S. locations.',
+            ],
+            array_column($options, 'description')
+        );
+
+        $filtered = RateFilter::build($shipment, ['service_levels' => 'usps_priority'], 'USD');
+
+        self::assertSame(['rate_pm'], array_column($filtered, 'id'));
+    }
 }

@@ -78,7 +78,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                     'status' => $status,
                     'test' => !empty($transaction['test']),
                     'carrier' => (string) ($rate['provider'] ?? ''),
-                    'service_level' => substr((string) ($rate['servicelevel_name'] ?? $rate['servicelevel_token'] ?? ''), 0, 64),
+                    'service_level' => substr((string) ($rate['servicelevel_name'] ?? $rate['servicelevel']['name'] ?? $rate['servicelevel_token'] ?? $rate['servicelevel']['token'] ?? ''), 0, 64),
                     'amount' => (float) ($rate['amount'] ?? 0),
                     'currency' => (string) ($rate['currency'] ?? $order->data['currency_code']),
                     'tracking_number' => $trackingNumber,
@@ -228,8 +228,8 @@ if (!is_array($shipping) || empty($shipping['address1'])) {
         <?php if (!is_array($rate) || empty($rate['object_id'])) { continue; } ?>
         <tr>
           <td><?php echo functions::escape_html((string) ($rate['provider'] ?? '')); ?></td>
-          <td><?php echo functions::escape_html((string) ($rate['servicelevel_name'] ?? $rate['servicelevel_token'] ?? '')); ?></td>
-          <td><?php echo !empty($rate['estimated_days']) ? (int) $rate['estimated_days'] . ' ' . language::translate('text_days', 'day(s)') : '-'; ?></td>
+          <td><?php echo functions::escape_html((string) ($rate['servicelevel_name'] ?? $rate['servicelevel']['name'] ?? $rate['servicelevel_token'] ?? $rate['servicelevel']['token'] ?? '')); ?></td>
+          <td><?php echo !empty($rate['duration_terms']) ? functions::escape_html((string) $rate['duration_terms']) : (!empty($rate['estimated_days']) ? (int) $rate['estimated_days'] . ' ' . language::translate('text_days', 'day(s)') : '-'); ?></td>
           <td class="text-end"><?php echo currency::format((float) ($rate['amount'] ?? 0), false, (string) ($rate['currency'] ?? $order->data['currency_code'])); ?></td>
           <td class="text-end">
             <?php echo functions::form_draw_form_begin('shippo_buy_' . (string) $rate['object_id'], 'post'); ?>

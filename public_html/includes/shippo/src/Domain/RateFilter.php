@@ -40,7 +40,8 @@ final class RateFilter
                 continue;
             }
 
-            $token = strtolower((string) ($rate['servicelevel_token'] ?? ''));
+            $servicelevel = isset($rate['servicelevel']) && is_array($rate['servicelevel']) ? $rate['servicelevel'] : [];
+            $token = strtolower((string) ($rate['servicelevel_token'] ?? $servicelevel['token'] ?? ''));
             $provider = (string) ($rate['provider'] ?? '');
 
             if ($allowedServices !== [] && !in_array($token, $allowedServices, true)) {
@@ -76,12 +77,12 @@ final class RateFilter
                 continue;
             }
 
-            $serviceName = trim((string) ($rate['servicelevel_name'] ?? ''));
+            $serviceName = trim((string) ($rate['servicelevel_name'] ?? $servicelevel['name'] ?? ''));
             $serviceLabel = self::serviceLabel($provider, $serviceName, $token);
 
             $estimatedDays = (int) ($rate['estimated_days'] ?? 0);
             $description = trim((string) ($rate['duration_terms'] ?? ''));
-            if ($estimatedDays > 0) {
+            if ($description === '' && $estimatedDays > 0) {
                 $description = 'Estimated delivery: ' . $estimatedDays . ' business day' . ($estimatedDays === 1 ? '' : 's');
             }
 
