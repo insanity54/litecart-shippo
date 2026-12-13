@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<vmod>
+  <name>Shippo order link</name>
+  <version>0.1.0</version>
+  <author>insanity54</author>
+  <description>Adds a link from the LiteCart order editor to the Shippo label screen.</description>
+
+  <file name="admin/orders.app/edit_order.inc.php">
+    <operation method="after" type="inline">
+      <find><![CDATA[<?php echo functions::form_draw_url_field('shipping_tracking_url', true); ?>]]></find>
+      <insert><![CDATA[
+              <div class="form-group">
+                <a class="btn btn-default btn-sm" href="<?php echo document::href_link('', ['app' => 'shippo', 'doc' => 'order', 'order_id' => $order->data['id']]); ?>">
+                  <?php echo functions::draw_fonticon('fa-truck'); ?> <?php echo language::translate('title_shippo', 'Shippo'); ?>
+                </a>
+              </div>]]></insert>
+    </operation>
+  </file>
+</vmod>

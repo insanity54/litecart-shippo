@@ -1,0 +1,9 @@
+parameters:
+    level: 6
+    paths:
+        - public_html/includes/shippo/src
+    excludePaths:
+        # These adapters call LiteCart's runtime globals (database, cache,
+        # ent_module), which are not available to PHPStan outside a store.
+        - public_html/includes/shippo/src/LiteCart
+    tmpDir: .phpstan

@@ -1,0 +1,37 @@
+{
+    "name": "insanity54/litecart-shippo",
+    "description": "LiteCart add-on that provides live Shippo shipping rates, label purchases, tracking, and webhooks.",
+    "type": "library",
+    "require": {
+        "php": "^8.1",
+        "ext-curl": "*",
+        "ext-json": "*"
+    },
+    "require-dev": {
+        "phpstan/phpstan": "^2.1",
+        "phpunit/phpunit": "^10.5"
+    },
+    "autoload": {
+        "psr-4": {
+            "LiteCartShippo\\": "public_html/includes/shippo/src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "LiteCartShippo\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "lint": "php tools/lint.php",
+        "analyse": "phpstan analyse --no-progress",
+        "test": "phpunit",
+        "check": [
+            "@lint",
+            "@analyse",
+            "@test"
+        ]
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

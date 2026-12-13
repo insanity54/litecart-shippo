@@ -1,0 +1,133 @@
+<?php
+
+declare(strict_types=1);
+
+namespace LiteCartShippo\Tests;
+
+use LiteCartShippo\Domain\RateFilter;
+use PHPUnit\Framework\TestCase;
+
+final class RateFilterTest extends TestCase
+{
+    /**
+     * @return array<string, mixed>
+     */
+    private function shipment(): array
+    {
+        return [
+            'object_id' => 'shipment_1',
+            'rates' => [
+                [
+                    'object_id' => 'rate_usps',
+                    'provider' => 'USPS',
+                    'servicelevel_token' => 'usps_ground_advantage',
+                    'servicelevel_name' => 'Ground Advantage',
+                    'amount' => '5.00',
+                    'currency' => 'USD',
+                    'estimated_days' => 5,
+                ],
+                [
+                    'object_id' => 'rate_ups',
+                    'provider' => 'UPS',
+                    'servicelevel_token' => 'ups_ground',
+                    'servicelevel_name' => 'Ground',
+                    'amount' => '10.00',
+                    'currency' => 'USD',
+                    'estimated_days' => 2,
+                ],
+                [
+                    'object_id' => 'rate_dhl',
+                    'provider' => 'DHL',
+                    'servicelevel_token' => 'dhl_express',
+                    'servicelevel_name' => 'Express',
+                    'amount' => '8.00',
+                    'currency' => 'EUR',
+                    'estimated_days' => 1,
+                ],
+            ],
+        ];
+    }
+
+    public function testItAppliesMarkupHandlingAndCurrencyConversion(): void
+    {
+        $options = RateFilter::build(
+            $this->shipment(),
+            ['markup_percent' => '10', 'handling_fee' => '1', 'currency_mode' => 'convert'],
+            'USD',
+            static fn (float $amount, string $from, string $to): float => $from === 'EUR' && $to === 'USD' ? $amount * 1.1 : $amount
+        );
+
+        self::assertCount(3, $options);
+        self::assertSame('rate_usps', $options[0]['id']);
+        self::assertSame(6.50, $options[0]['cost']);
+        self::assertSame('rate_dhl', $options[1]['id']);
+        self::assertSame(10.68, $options[1]['cost']);
+        self::assertSame('rate_ups', $options[2]['id']);
+        self::assertSame(12.00, $options[2]['cost']);
+    }
+
+    public function testItFiltersByServiceAndCarrier(): void
+    {
+        $options = RateFilter::build(
+            $this->shipment(),
+            [
+                'service_levels' => 'usps_ground_advantage,ups_ground',
+                'carriers' => 'usps',
+            ],
+            'USD'
+        );
+
+        self::assertCount(1, $options);
+        self::assertSame('rate_usps', $options[0]['id']);
+    }
+
+    public function testItCanHideForeignCurrencyRates(): void
+    {
+        $options = RateFilter::build(
+            $this->shipment(),
+            ['currency_mode' => 'match'],
+            'USD'
+        );
+
+        self::assertSame(['rate_usps', 'rate_ups'], array_column($options, 'id'));
+    }
+
+    public function testItSortsByEstimatedDaysWhenRequested(): void
+    {
+        $options = RateFilter::build(
+            $this->shipment(),
+            ['rate_sort' => 'speed'],
+            'USD',
+            static fn (float $amount, string $from, string $to): float => $amount
+        );
+
+        self::assertSame(['rate_dhl', 'rate_ups', 'rate_usps'], array_column($options, 'id'));
+    }
+
+    public function testItLimitsTheNumberOfOptions(): void
+    {
+        $options = RateFilter::build(
+            $this->shipment(),
+            ['max_options' => '1'],
+            'USD'
+        );
+
+        self::assertCount(1, $options);
+        self::assertSame('rate_usps', $options[0]['id']);
+    }
+
+    public function testItSkipsRatesWithoutIdsOrAmounts(): void
+    {
+        $shipment = [
+            'rates' => [
+                ['provider' => 'USPS', 'amount' => '4.00', 'currency' => 'USD'],
+                ['object_id' => 'zero', 'amount' => '0', 'currency' => 'USD'],
+                ['object_id' => 'valid', 'provider' => 'USPS', 'amount' => '4.00', 'currency' => 'USD'],
+            ],
+        ];
+
+        $options = RateFilter::build($shipment, [], 'USD');
+
+        self::assertSame(['valid'], array_column($options, 'id'));
+    }
+}

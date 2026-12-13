@@ -1,0 +1,150 @@
+<?php
+
+declare(strict_types=1);
+
+namespace LiteCartShippo\Domain;
+
+final class RateFilter
+{
+    /**
+     * @param array<string, mixed> $shipment
+     * @param array<string, mixed> $settings
+     * @param callable(float, string, string): (float|null)|null $convert
+     * @return list<array<string, mixed>>
+     */
+    public static function build(
+        array $shipment,
+        array $settings,
+        string $currencyCode,
+        ?callable $convert = null
+    ): array {
+        $rates = $shipment['rates'] ?? [];
+        if (!is_array($rates)) {
+            return [];
+        }
+
+        $allowedServices = self::csv((string) ($settings['service_levels'] ?? ''));
+        $allowedCarriers = self::csv((string) ($settings['carriers'] ?? ''));
+        $markupPercent = max(0.0, (float) ($settings['markup_percent'] ?? 0));
+        $handlingFee = (float) ($settings['handling_fee'] ?? 0);
+        $currencyMode = (string) ($settings['currency_mode'] ?? 'convert');
+        $taxClassId = (int) ($settings['tax_class_id'] ?? 0);
+        $icon = (string) ($settings['icon'] ?? '');
+        $sort = (string) ($settings['rate_sort'] ?? 'price');
+        $maxOptions = max(1, min(50, (int) ($settings['max_options'] ?? 8)));
+
+        $options = [];
+
+        foreach ($rates as $rate) {
+            if (!is_array($rate) || empty($rate['object_id'])) {
+                continue;
+            }
+
+            $token = strtolower((string) ($rate['servicelevel_token'] ?? ''));
+            $provider = (string) ($rate['provider'] ?? '');
+
+            if ($allowedServices !== [] && !in_array($token, $allowedServices, true)) {
+                continue;
+            }
+
+            if ($allowedCarriers !== [] && !self::carrierAllowed($provider, $token, $allowedCarriers)) {
+                continue;
+            }
+
+            $amount = (float) ($rate['amount'] ?? 0);
+            if ($amount <= 0) {
+                continue;
+            }
+
+            $rateCurrency = strtoupper((string) ($rate['currency'] ?? $currencyCode));
+
+            if ($rateCurrency !== strtoupper($currencyCode)) {
+                if ($currencyMode === 'match' || $convert === null) {
+                    continue;
+                }
+
+                $converted = $convert($amount, $rateCurrency, $currencyCode);
+                if ($converted === null || $converted <= 0) {
+                    continue;
+                }
+
+                $amount = (float) $converted;
+            }
+
+            $cost = round($amount * (1 + ($markupPercent / 100)) + $handlingFee, 2);
+            if ($cost < 0) {
+                continue;
+            }
+
+            $serviceName = trim((string) ($rate['servicelevel_name'] ?? ''));
+            if ($serviceName === '') {
+                $serviceName = $token !== '' ? $token : 'Shipping';
+            }
+
+            $estimatedDays = (int) ($rate['estimated_days'] ?? 0);
+            $description = (string) ($rate['duration_terms'] ?? '');
+            if ($estimatedDays > 0) {
+                $description = 'Estimated delivery: ' . $estimatedDays . ' business day' . ($estimatedDays === 1 ? '' : 's');
+            }
+
+            $options[] = [
+                'id' => (string) $rate['object_id'],
+                'icon' => $icon,
+                'name' => trim($provider . ' ' . $serviceName),
+                'description' => $description,
+                'fields' => '',
+                'cost' => $cost,
+                'tax_class_id' => $taxClassId,
+                'exclude_cheapest' => false,
+                'estimated_days' => $estimatedDays,
+            ];
+        }
+
+        if ($sort === 'speed') {
+            usort($options, static function (array $a, array $b): int {
+                $aDays = (int) $a['estimated_days'];
+                $bDays = (int) $b['estimated_days'];
+                if ($aDays === 0) {
+                    $aDays = PHP_INT_MAX;
+                }
+                if ($bDays === 0) {
+                    $bDays = PHP_INT_MAX;
+                }
+
+                return $aDays <=> $bDays ?: ((float) $a['cost'] <=> (float) $b['cost']);
+            });
+        } else {
+            usort($options, static fn (array $a, array $b): int => (float) $a['cost'] <=> (float) $b['cost']);
+        }
+
+        return array_slice($options, 0, $maxOptions);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function csv(string $value): array
+    {
+        $values = array_map(
+            static fn (string $item): string => strtolower(trim($item)),
+            explode(',', $value)
+        );
+
+        return array_values(array_filter($values, static fn (string $item): bool => $item !== ''));
+    }
+
+    /**
+     * @param list<string> $allowed
+     */
+    private static function carrierAllowed(string $provider, string $token, array $allowed): bool
+    {
+        $provider = strtolower($provider);
+        if ($provider !== '' && in_array($provider, $allowed, true)) {
+            return true;
+        }
+
+        $prefix = strtolower((string) strtok($token, '_'));
+
+        return $prefix !== '' && in_array($prefix, $allowed, true);
+    }
+}

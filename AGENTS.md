@@ -1,0 +1,63 @@
+# AGENTS.md
+
+LiteCart add-on for Shippo. The repository is **not** a LiteCart checkout: it
+contains only add-on files, laid out like a store root.
+
+## Commands
+
+```sh
+composer install
+composer check                 # lint + PHPStan + PHPUnit
+composer test                  # PHPUnit only
+composer test -- --filter ClientTest
+composer lint                  # php -l across public_html, tests, tools
+composer analyse               # PHPStan (pure library; LiteCart adapters excluded)
+```
+
+PHP 8.1+ is required. Tests use `tests/Support/FakeHttpClient.php` and never
+contact Shippo.
+
+## Architecture
+
+- `public_html/` mirrors the LiteCart web root. Copying its **contents** to a
+  store installs the add-on; do not wrap it in an extra `public_html/` folder.
+- Core logic lives in `public_html/includes/shippo/src/` under namespace
+  `LiteCartShippo\`. Runtime does not use Composer: `includes/shippo/autoload.php`
+  registers the PSR-4 shim, and the shipping module requires it.
+- `includes/modules/shipping/sm_shippo.inc.php` is the checkout adapter. LiteCart
+  autoloads `sm_*` classes from that directory; the module contract is
+  `options($items, $subtotal, $tax, $currency_code, $customer)` returning
+  `['title' => ..., 'options' => [...]]`, plus optional `settings()`,
+  `validate()`, `after_process()`, `install()`, `uninstall()`.
+- `admin/shippo.app/` is auto-discovered by LiteCart (`config.inc.php` declares
+  menu/docs). The order screen handles quote/buy/refund/track POSTs.
+- `includes/routes/url_shippo_webhook.inc.php` + `pages/shippo_webhook.inc.php`
+  receive Shippo webhooks. The route is auto-loaded from `includes/routes/`.
+- `vmods/shippo_order_link.xml` is optional and modifies the LiteCart order
+  editor with a Shippo button. It matches core text, so re-check it when
+  upgrading LiteCart.
+
+## LiteCart-specific gotchas
+
+- `FS_DIR_STORAGE` equals the app root in current LiteCart; vMods live in
+  `public_html/vmods/`, not a separate storage tree.
+- The label table is `<prefix>shippo_labels`, created with `CREATE TABLE IF NOT
+  EXISTS` by `LiteCart\LabelRepository`. There is no migration runner; keep
+  schema changes additive and run `ensureSchema()` after editing it.
+- The checkout quote is cached for 10 minutes through LiteCart's file cache.
+  Rate IDs are handed to the admin screen via the LiteCart session and a
+  `quoted` row in the label table.
+- Use LiteCart's `database`, `settings`, `currency`, `weight`, `length`, and
+  `document` helpers in integration code. Keep the library in
+  `includes/shippo/src` free of LiteCart globals so it stays unit-testable.
+- An API token in module settings is either `shippo_test_...` (free/test) or a
+  live token (real label purchases). Never call label-purchase endpoints in
+  tests.
+
+## CI
+
+`.github/workflows/nightly.yml` runs on a nightly cron, pushes, PRs, and manual
+dispatch. It tests PHP 8.1-8.4 with Composer validate/audit, lint, PHPStan, and
+PHPUnit, then uploads a zip of the `public_html/` contents.
+
+`.env` is local-only and git-ignored; do not commit tokens.
