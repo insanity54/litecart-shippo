@@ -170,6 +170,25 @@ and real carrier scans fire the same events.
 - The label table (`<prefix>shippo_labels`) is created when the module is
   installed or when the Shippo admin app first loads.
 
+## Releasing
+
+Releases are cut from the module version: bump `public $version` in
+`public_html/includes/modules/shipping/sm_shippo.inc.php`, commit, and
+push `main`. A husky pre-push hook (`.husky/pre-push`) runs
+`tools/release.sh`, which waits for the push to land on origin and then
+creates the GitHub release `v<version>` with a
+`litecart-shippo-v<version>.zip` asset — the contents of `public_html/`
+at the zip root, ready to upload to a LiteCart store or to the LiteCart
+add-ons site. If that version is already released, the hook skips.
+
+Prerequisites (one-time): Node.js/npm (for husky — run `npm install`
+after cloning), `zip`, and an authenticated GitHub CLI
+(`gh auth login`, from https://cli.github.com/). The hook is
+best-effort and never blocks a push: without `gh` it just warns and
+skips. Progress lands in `.git/release.log`. After pushing, a release
+can also be created manually with `tools/release.sh`; `--dry-run`
+builds the zip only.
+
 ## Development
 
 ```sh

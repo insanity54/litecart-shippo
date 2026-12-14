@@ -83,4 +83,14 @@ contact Shippo.
 dispatch. It tests PHP 8.1-8.4 with Composer validate/audit, lint, PHPStan, and
 PHPUnit, then uploads a zip of the `public_html/` contents.
 
+Releases are local, not CI: bump `public $version` in `sm_shippo.inc.php`,
+commit, push `main`. The husky pre-push hook (`.husky/pre-push`, needs
+`npm install` once) runs `tools/release.sh --pre-push`, which spawns a
+background waiter that creates the GitHub release `v<version>` once the
+push lands, with `litecart-shippo-v<version>.zip` (contents of
+`public_html/` exported from the released commit via `git archive`)
+attached. Requires `zip` + authenticated `gh`; without them the hook
+warns and skips — it never blocks a push. Manual: `tools/release.sh`
+(after pushing), `--dry-run` for zip-only.
+
 `.env` is local-only and git-ignored; do not commit tokens.

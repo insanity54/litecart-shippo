@@ -1,0 +1,4 @@
+# On pushes to main, create the GitHub release for the module
+# version in sm_shippo.inc.php once the push lands on origin
+# (see tools/release.sh). Best-effort: never block a push.
+bash tools/release.sh --pre-push || true
