@@ -226,4 +226,4 @@ tests/                             PHPUnit tests
 
 ## Created by
 
-this code is freely provided by Chris Grimmett with the goal of helping fellow small business owners set up a shop. If it has helped you, please consider making a donation via paypal https://www.paypal.com/paypalme/djcrispy or liberapay https://liberapay.com/insanity54/. or bitcoin https://btcpayserver.grimtech.net/stores/4DAiqBz5H3BPi7Ye4r1iMkRE36kPPqU3JmAmSnm6WjZd/paybutton#Alternative-Link
+this code is freely provided by Chris Grimmett with the goal of helping fellow small business owners set up a shop. If it has helped you, please consider making a donation via paypal https://www.paypal.com/paypalme/djcrispy or liberapay https://liberapay.com/insanity54/. or bitcoin https://btcpayserver.grimtech.net/api/v1/invoices?storeId=4DAiqBz5H3BPi7Ye4r1iMkRE36kPPqU3JmAmSnm6WjZd&price=1&currency=USD
